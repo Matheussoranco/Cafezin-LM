@@ -17,7 +17,7 @@ prediction (MTP) head.
 
 ## Installation
 
-Use Python 3.11 or 3.12 and run these commands from the repository root.
+Use Python 3.12 or newer and run these commands from the repository root.
 
 ```sh
 python -m pip install -e ".[dev]"
