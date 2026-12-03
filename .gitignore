@@ -25,3 +25,9 @@ tokenizer.json
 
 # Local scan reports and other generated files
 bandit_report*.json
+
+# Outputs of the README walkthrough and the release dry run
+/corpus.txt
+/release_record.json
+/test_model_card.md
+/test_vision_norm_outputs/
