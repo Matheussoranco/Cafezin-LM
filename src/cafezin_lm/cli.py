@@ -362,7 +362,6 @@ def cmd_continue_pretrain(args: argparse.Namespace) -> int:
     checkpoint = continued_pretrain(cfg)
     print(f"Continued pretraining complete. Final checkpoint: {checkpoint}")
 
-    # Run smoke test if requested
     if args.smoke_test:
         if not args.tokenizer:
             raise ValueError("--tokenizer is required for --smoke-test")
@@ -410,10 +409,8 @@ def cmd_model_card(args: argparse.Namespace) -> int:
 
 
 def cmd_tokenizer_extend(args: argparse.Namespace) -> int:
-    # Load base tokenizer
     base_tok = Tokenizer(args.tokenizer)
 
-    # Read mining corpus
     corpus_path = Path(args.corpus)
     if not corpus_path.exists():
         raise FileNotFoundError(f"Corpus file not found: {corpus_path}")
@@ -433,12 +430,10 @@ def cmd_tokenizer_extend(args: argparse.Namespace) -> int:
         print("No candidates found meeting frequency threshold")
         return 0
 
-    # Show top candidates
     print("\nTop 20 candidates (token, estimated gain):")
     for token, gain in candidates[:20]:
         print(f"  {token!r}: {gain}")
 
-    # Read heldout corpus if provided
     heldout_texts = None
     if args.heldout:
         heldout_path = Path(args.heldout)
@@ -450,13 +445,11 @@ def cmd_tokenizer_extend(args: argparse.Namespace) -> int:
 
     if args.dry_run:
         if heldout_texts:
-            # Simulate extension to measure gain
             new_tokens = [c[0] for c in candidates]
             # We can't easily simulate without actually extending, so just report candidates
             print("\nDry run: would add", len(new_tokens), "tokens")
         return 0
 
-    # Extend tokenizer
     new_tokens = [c[0] for c in candidates]
     print(f"\nExtending tokenizer with {len(new_tokens)} new tokens...")
     extended_tok = extend_tokenizer(base_tok, new_tokens, args.out_tokenizer)
@@ -465,7 +458,6 @@ def cmd_tokenizer_extend(args: argparse.Namespace) -> int:
     print(f"  Extended vocab size: {extended_tok.vocab_size}")
     print(f"  New tokens added: {extended_tok.vocab_size - base_tok.vocab_size}")
 
-    # Measure gain on heldout if provided
     if heldout_texts:
         print("\nMeasuring tokenization gain on heldout corpus...")
         gain = compute_tokenization_gain(base_tok, extended_tok, heldout_texts)
@@ -475,20 +467,16 @@ def cmd_tokenizer_extend(args: argparse.Namespace) -> int:
         print(f"  Original chars/token: {gain['original_chars_per_token']:.3f}")
         print(f"  Extended chars/token: {gain['extended_chars_per_token']:.3f}")
 
-    # Grow checkpoint embeddings if requested
     if args.out_checkpoint:
         if not args.checkpoint:
             raise ValueError("--checkpoint is required when --out-checkpoint is specified")
         print(f"\nGrowing embeddings for checkpoint at {args.checkpoint}...")
 
-        # Load checkpoint model
         checkpoint_path = Path(args.checkpoint)
         model = _checkpoint_model(checkpoint_path, "base")
 
-        # Grow embeddings
         grow_embeddings(model, base_tok, extended_tok, new_tokens)
 
-        # Export extended checkpoint
         from .checkpoint import save_hf_checkpoint
 
         assets = {"tokenizer.json": extended_tok.path.read_bytes()}
@@ -511,7 +499,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # spec
     p = sub.add_parser("spec", help="write a weight spec from a built model")
     p.add_argument("--preset", choices=PRESET_NAMES, default="tiny")
     p.add_argument("--seed", type=int, default=0)
@@ -519,7 +506,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--output", default="spec.json")
     p.set_defaults(func=cmd_spec)
 
-    # verify
     p = sub.add_parser("verify", help="compare against the reference fingerprint")
     p.add_argument("--preset", choices=PRESET_NAMES, default="base")
     p.add_argument("--seed", type=int, default=0)
@@ -528,7 +514,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache-dir", help="directory for downloaded tensor metadata")
     p.set_defaults(func=cmd_verify)
 
-    # prepare
     p = sub.add_parser("prepare", help="tokenize a corpus into train/val memmaps")
     p.add_argument("--out", default="data")
     p.add_argument(
@@ -544,7 +529,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-docs", type=int)
     p.set_defaults(func=cmd_prepare)
 
-    # train
     p = sub.add_parser("train", help="run training")
     p.add_argument("--config", help="JSON with 'model' and 'train' sections")
     p.add_argument("--preset", choices=PRESET_NAMES, default="tiny")
@@ -584,7 +568,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume-step", type=int)
     p.set_defaults(func=cmd_train)
 
-    # export
     p = sub.add_parser("export", help="write a trained model in HF layout")
     p.add_argument("--preset", choices=PRESET_NAMES, default="tiny")
     p.add_argument("--checkpoint", required=True, help="checkpoint directory or safetensors file")
@@ -593,12 +576,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--assets-dir", help="optional directory with tokenizer and processor assets")
     p.set_defaults(func=cmd_export)
 
-    # info
     p = sub.add_parser("info", help="parameter count and memory estimate")
     p.add_argument("--preset", choices=PRESET_NAMES, default="tiny")
     p.set_defaults(func=cmd_info)
 
-    # generate
     p = sub.add_parser("generate", help="sample from a model")
     p.add_argument("--preset", choices=PRESET_NAMES, default="tiny")
     p.add_argument("--seed", type=int, default=0)
@@ -612,7 +593,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", default="cuda")
     p.set_defaults(func=cmd_generate)
 
-    # tokenizer-extend
     p = sub.add_parser(
         "tokenizer-extend", help="extend tokenizer with new tokens and grow embeddings"
     )
@@ -636,13 +616,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_tokenizer_extend)
 
-    # tokenizer-stats
     p = sub.add_parser("tokenizer-stats", help="measure tokenization statistics on a corpus")
     p.add_argument("--tokenizer", required=True, help="tokenizer.json to evaluate")
     p.add_argument("--corpus", required=True, help="corpus file to measure")
     p.set_defaults(func=cmd_tokenizer_stats)
 
-    # continue-pretrain
     p = sub.add_parser("continue-pretrain", help="continued pretraining from S5-nano (MS-001)")
     p.add_argument("--config", help="JSON config file with 'continued_pretrain' section")
     p.add_argument("--source-repo", default=REFERENCE_REPO, help="HF repo for S5-nano checkpoint")
@@ -698,7 +676,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache-dir", help="local cache directory")
     p.set_defaults(func=cmd_download_s5nano)
 
-    # smoke-test
     p = sub.add_parser("smoke-test", help="clean reload and generate on CPU fixture")
     p.add_argument("--checkpoint", required=True, help="checkpoint directory")
     p.add_argument("--tokenizer", required=True, help="tokenizer.json")
@@ -706,7 +683,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-new", type=int, default=32)
     p.set_defaults(func=cmd_smoke_test)
 
-    # model-card
     p = sub.add_parser("model-card", help="render model card from evaluation results")
     p.add_argument("--run-eval-dir", required=True, help="Output directory from run_eval.py")
     p.add_argument("--generative-dir", help="Output directory from eval_generative_br.py")

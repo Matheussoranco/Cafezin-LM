@@ -1,6 +1,5 @@
 """Tests for generative evaluation (Brazilian Portuguese)."""
 
-# Add scripts to path
 import sys
 from pathlib import Path
 
@@ -29,7 +28,6 @@ from eval_generative_br import (
 
 
 def create_test_tokenizer(tmpdir: Path) -> Path:
-    """Create a minimal test tokenizer."""
     tok = HFTokenizer(BPE(unk_token="[UNK]"))
     tok.pre_tokenizer = Whitespace()
     trainer = BpeTrainer(vocab_size=500, special_tokens=["[UNK]", "[EOS]", "[PAD]"])
@@ -45,7 +43,6 @@ def create_test_tokenizer(tmpdir: Path) -> Path:
 
 
 def create_test_model(tokenizer_path: Path, model_path: Path, seed: int = 42) -> None:
-    """Create a tiny test model checkpoint."""
     tokenizer = Tokenizer(str(tokenizer_path))
     cfg = tiny_config(vocab_size=tokenizer.vocab_size)
     model = build_model(cfg, seed=seed)
@@ -53,10 +50,7 @@ def create_test_model(tokenizer_path: Path, model_path: Path, seed: int = 42) ->
 
 
 class TestGenerativeEvaluation:
-    """Test generative evaluation components."""
-
     def test_load_prompts(self):
-        """Test loading prompts from JSON."""
         prompts_path = Path(__file__).parent.parent / "eval" / "generative" / "prompts_v1.json"
         prompts = load_prompts(prompts_path)
 
@@ -67,7 +61,6 @@ class TestGenerativeEvaluation:
         assert "Carnaval" in prompts[0].prompt
 
     def test_load_rubric(self):
-        """Test loading rubric from JSON."""
         rubric_path = Path(__file__).parent.parent / "eval" / "generative" / "rubric_v1.json"
         rubric = load_rubric(rubric_path)
 
@@ -77,7 +70,6 @@ class TestGenerativeEvaluation:
         assert "judge_protocol" in rubric
 
     def test_heuristic_judge(self):
-        """Test heuristic judge produces valid scores."""
         rubric_path = Path(__file__).parent.parent / "eval" / "generative" / "rubric_v1.json"
         rubric = load_rubric(rubric_path)
 
@@ -105,7 +97,6 @@ class TestGenerativeEvaluation:
         assert score.judge_model == "heuristic"
 
     def test_heuristic_judge_portuguese_response(self):
-        """Test heuristic judge with Portuguese response."""
         rubric_path = Path(__file__).parent.parent / "eval" / "generative" / "rubric_v1.json"
         rubric = load_rubric(rubric_path)
 
@@ -124,8 +115,6 @@ class TestGenerativeEvaluation:
         assert score.scores["factual_accuracy"] >= 3
 
     def test_compute_aggregate(self):
-        """Test aggregate computation."""
-        # Create mock results
         prompts = [
             Prompt("culture_001", "culture", "prompt", [], "easy"),
             Prompt("knowledge_001", "knowledge", "prompt", [], "medium"),
@@ -134,7 +123,6 @@ class TestGenerativeEvaluation:
 
         results = []
         for _i, p in enumerate(prompts):
-            # Baseline scores
             b_score = JudgeScore(
                 model_name="baseline",
                 prompt_id=p.id,
@@ -150,7 +138,6 @@ class TestGenerativeEvaluation:
                 judge_model="test",
                 judge_timestamp="2024-01-01",
             )
-            # Candidate scores (slightly better)
             c_score = JudgeScore(
                 model_name="candidate",
                 prompt_id=p.id,
@@ -193,7 +180,6 @@ class TestGenerativeEvaluation:
         assert "writing" in aggregate["by_category"]
 
     def test_generation_config_defaults(self):
-        """Test GenerationConfig default values."""
         config = GenerationConfig()
         assert config.temperature == 0.7
         assert config.top_p == 0.9
@@ -203,7 +189,6 @@ class TestGenerativeEvaluation:
         assert config.do_sample is True
 
     def test_prompt_categories_covered(self):
-        """Test that all four categories are present in prompts."""
         prompts_path = Path(__file__).parent.parent / "eval" / "generative" / "prompts_v1.json"
         prompts = load_prompts(prompts_path)
 
@@ -216,7 +201,6 @@ class TestGenerativeEvaluation:
             assert len(cat_prompts) == 3
 
     def test_difficulty_levels(self):
-        """Test that all difficulty levels are present."""
         prompts_path = Path(__file__).parent.parent / "eval" / "generative" / "prompts_v1.json"
         prompts = load_prompts(prompts_path)
 
@@ -224,7 +208,6 @@ class TestGenerativeEvaluation:
         assert difficulties == {"easy", "medium", "hard"}
 
     def test_rubric_weights_sum_to_one(self):
-        """Test that rubric dimension weights sum to 1.0."""
         rubric_path = Path(__file__).parent.parent / "eval" / "generative" / "rubric_v1.json"
         rubric = load_rubric(rubric_path)
 
@@ -232,7 +215,6 @@ class TestGenerativeEvaluation:
         assert abs(total_weight - 1.0) < 0.001
 
     def test_rubric_has_all_dimensions(self):
-        """Test that rubric has all required dimensions."""
         rubric_path = Path(__file__).parent.parent / "eval" / "generative" / "rubric_v1.json"
         rubric = load_rubric(rubric_path)
 
@@ -246,7 +228,6 @@ class TestGenerativeEvaluation:
         assert set(rubric["dimensions"].keys()) == expected_dims
 
     def test_limitations_documented(self):
-        """Test that limitations are documented."""
         from eval_generative_br import get_limitations
 
         limitations = get_limitations()

@@ -17,7 +17,6 @@ import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-# The published checkpoint this implementation is verified against.
 REFERENCE_REPO = "maritaca-ai/S5-nano"
 REFERENCE_REVISION = "fe3a3581c33cb22917770ef1987b7c6e30929425"
 
@@ -64,26 +63,21 @@ class TextConfig:
     tie_word_embeddings: bool = True
     use_cache: bool = True
     dtype: str = "bfloat16"
-    # linear attention (gated delta rule)
     linear_conv_kernel_dim: int = 4
     linear_key_head_dim: int = 128
     linear_value_head_dim: int = 128
     linear_num_key_heads: int = 16
     linear_num_value_heads: int = 32
     mamba_ssm_dtype: str = "float32"
-    # attention schedule
     full_attention_interval: int = 4
     layer_types: tuple[str, ...] = ()
     mlp_only_layers: tuple[int, ...] = ()
-    # rotary
     rope_theta: float = 10000000.0
     partial_rotary_factor: float = 0.25
     mrope_section: tuple[int, int, int] = (11, 11, 10)
     mrope_interleaved: bool = True
-    # multi-token prediction
     mtp_num_hidden_layers: int = 1
     mtp_use_dedicated_embeddings: bool = False
-    # token ids recorded by the reference text_config
     eos_token_id: int = 248044
     model_type: str = "qwen3_5_text"
 
@@ -99,10 +93,7 @@ class TextConfig:
         self.validate()
 
     def derive_layer_types(self) -> tuple[str, ...]:
-        """`linear_attention`, except every `full_attention_interval`-th layer.
-
-        Full attention lands on layers 3, 7, 11, ... — 8 of 32 by default.
-        """
+        """`linear_attention`, except every `full_attention_interval`-th layer."""
         return tuple(
             "full_attention" if (i + 1) % self.full_attention_interval == 0 else "linear_attention"
             for i in range(self.num_hidden_layers)
@@ -151,7 +142,6 @@ class TextConfig:
         if self.linear_conv_kernel_dim <= 0:
             raise ValueError("linear_conv_kernel_dim must be positive")
 
-    # -- derived ---------------------------------------------------------
     @property
     def rotary_dim(self) -> int:
         """Rotary width: a partial slice of `head_dim` (64 of 256 by default)."""

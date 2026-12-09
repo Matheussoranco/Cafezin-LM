@@ -57,7 +57,6 @@ class TrainConfig:
     device: str = "cuda"
     dtype: str = "bfloat16"
     torch_seed: int | None = None
-    # resume
     resume: str | None = None
     resume_step: int | None = None
 

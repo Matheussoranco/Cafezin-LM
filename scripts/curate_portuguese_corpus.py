@@ -17,7 +17,6 @@ import logging
 import sys
 from pathlib import Path
 
-# Add src to path for imports
 REPO_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -45,11 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 def create_fixture_corpus() -> tuple[list[str], list[str]]:
-    """Create a small Portuguese/English fixture corpus for demonstration.
-
-    Returns:
-        Tuple of (portuguese_docs, multilingual_docs).
-    """
+    """Create a small Portuguese/English fixture corpus for demonstration."""
     pt_docs = [
         "O café é uma bebida muito popular no Brasil. Os brasileiros consomem café "
         "diariamente, seja no café da manhã ou depois do almoço. Existem muitos tipos "
@@ -139,18 +134,7 @@ def extend_tokenizer_for_portuguese(
     min_frequency: int = 2,
     max_candidates: int = 100,
 ) -> Tokenizer:
-    """Extend tokenizer with Portuguese-specific tokens.
-
-    Args:
-        base_tokenizer_path: Path to base tokenizer.json.
-        pt_corpus: Portuguese corpus for mining candidates.
-        output_path: Output path for extended tokenizer.
-        min_frequency: Minimum frequency for candidate tokens.
-        max_candidates: Maximum candidates to add.
-
-    Returns:
-        Extended tokenizer.
-    """
+    """Extend tokenizer with Portuguese-specific tokens."""
     logger.info(f"Loading base tokenizer from {base_tokenizer_path}")
     base_tok = Tokenizer(base_tokenizer_path)
 
@@ -167,7 +151,6 @@ def extend_tokenizer_for_portuguese(
         logger.warning("No candidates found; returning base tokenizer")
         return base_tok
 
-    # Show top candidates
     logger.info("Top 20 candidates:")
     for token, gain in candidates[:20]:
         logger.info(f"  {token!r}: gain={gain}")
@@ -256,7 +239,6 @@ def main() -> int:
     if not args.dry_run:
         output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Load or create corpus
     if args.use_fixture:
         logger.info("Using fixture corpus for demonstration")
         pt_docs, multi_docs = create_fixture_corpus()
@@ -264,14 +246,12 @@ def main() -> int:
         provenance = CorpusProvenance(corpus_name="portuguese-pretrain-fixture")
     else:
         logger.info("Loading Portuguese corpus from HF datasets...")
-        # Assemble Portuguese corpus
         pt_sources = default_portuguese_sources(max_docs=args.max_docs)
         provenance = CorpusProvenance(corpus_name="portuguese-pretrain")
         pt_iterator, provenance = assemble_portuguese_corpus(pt_sources, provenance)
         pt_docs = list(pt_iterator)
         logger.info(f"Loaded {len(pt_docs)} Portuguese documents")
 
-        # Assemble multilingual corpus
         multi_sources = multilingual_sources(max_docs=args.max_docs)
         multi_iterator, _ = assemble_portuguese_corpus(multi_sources, provenance)
         multi_docs = list(multi_iterator)
@@ -284,7 +264,6 @@ def main() -> int:
         logger.error("Failed to load corpus documents")
         return 1
 
-    # Filter and deduplicate
     logger.info("Filtering and deduplicating Portuguese corpus...")
     pt_docs, provenance = filter_and_deduplicate(iter(pt_docs), provenance)
     logger.info(f"PT after filter/dedup: {len(pt_docs)} docs")
@@ -293,7 +272,6 @@ def main() -> int:
     multi_docs, provenance = filter_and_deduplicate(iter(multi_docs), provenance)
     logger.info(f"Multilingual after filter/dedup: {len(multi_docs)} docs")
 
-    # Split train/eval
     logger.info(f"Splitting train/eval (eval_fraction={args.eval_fraction})...")
     pt_train, pt_eval, provenance = split_train_eval(pt_docs, provenance, args.eval_fraction)
     multi_train, multi_eval, provenance = split_train_eval(multi_docs, provenance, args.eval_fraction)
@@ -301,7 +279,6 @@ def main() -> int:
     logger.info(f"PT train: {len(pt_train)}, PT eval: {len(pt_eval)}")
     logger.info(f"Multi train: {len(multi_train)}, Multi eval: {len(multi_eval)}")
 
-    # Extend tokenizer
     logger.info("Extending tokenizer for Portuguese...")
     extended_tokenizer = extend_tokenizer_for_portuguese(
         args.tokenizer,
@@ -311,7 +288,6 @@ def main() -> int:
         max_candidates=args.max_candidates,
     )
 
-    # Create curriculum schedule
     schedule = CurriculumSchedule(
         initial_pt_ratio=0.5,
         final_pt_ratio=0.9,
@@ -320,7 +296,6 @@ def main() -> int:
     )
     logger.info(f"Curriculum schedule: {schedule.to_dict()}")
 
-    # Record token counts
     logger.info("Recording token counts...")
     pt_report, multi_report, combined_report = record_token_counts(
         pt_train, multi_train, extended_tokenizer, schedule, tokens_seen=0
@@ -332,7 +307,6 @@ def main() -> int:
     logger.info(f"PT ratio: {combined_report.pt_ratio:.3f}")
     logger.info(f"Chars/token: {combined_report.chars_per_token:.3f}")
 
-    # Prepare curriculum data package
     if not args.dry_run:
         logger.info(f"Preparing curriculum data package in {output_dir}...")
         result = prepare_curriculum_data(
@@ -346,12 +320,10 @@ def main() -> int:
             else:
                 logger.info(f"  {k}: {v}")
 
-        # Save tokenization reports
         pt_report.save(output_dir / "tokenization_reports" / "pt_train_report.json")
         multi_report.save(output_dir / "tokenization_reports" / "multi_train_report.json")
         combined_report.save(output_dir / "tokenization_reports" / "combined_train_report.json")
 
-        # Save provenance
         provenance.tokenizer_info = {
             "base_tokenizer": args.tokenizer,
             "extended_tokenizer": args.extended_tokenizer,

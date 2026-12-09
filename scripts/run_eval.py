@@ -60,7 +60,6 @@ def main() -> int:
     scripts_dir = Path(__file__).parent
     project_root = scripts_dir.parent
 
-    # Default Portuguese tasks
     tasks = [
         "assin_paraphrase",
         "assin_entailment",

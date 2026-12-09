@@ -24,12 +24,10 @@ REFERENCE_REVISION = "fe3a3581c33cb22917770ef1987b7c6e30929425"
 
 
 def load_hf_vision_config() -> dict:
-    """Load vision_config from HF repo."""
     return hf_json("config.json", repo=REFERENCE_REPO, revision=REFERENCE_REVISION)["vision_config"]
 
 
 def load_hf_vision_weights(cache_dir: Path) -> dict[str, torch.Tensor]:
-    """Download and load vision tower weights from HF safetensors."""
     files = hf_files(REFERENCE_REPO, REFERENCE_REVISION)
     vision_shards = [f for f in files if f.endswith(".safetensors") and "visual" in f]
     if not vision_shards:
@@ -49,7 +47,6 @@ def load_hf_vision_weights(cache_dir: Path) -> dict[str, torch.Tensor]:
 
 
 def build_test_input(cfg: VisionConfig, device: str = "cpu") -> tuple[torch.Tensor, torch.Tensor]:
-    """Create a synthetic test image (2 frames, 2x2 grid)."""
     # grid_thw: (t, h, w) = (2, 2, 2) -> 8 patches per frame * 2 frames = 16 patches
     grid_thw = torch.tensor([[2, 2, 2]], dtype=torch.long)
     # pixel_values: (sum(t*h*w), C*temporal*patch*patch) = (8, 3*2*16*16)
@@ -59,7 +56,6 @@ def build_test_input(cfg: VisionConfig, device: str = "cpu") -> tuple[torch.Tens
 
 
 def compare_outputs(name: str, out1: torch.Tensor, out2: torch.Tensor) -> float:
-    """Compare two output tensors, return max abs diff."""
     max_diff = (out1.float() - out2.float()).abs().max().item()
     mean_diff = (out1.float() - out2.float()).abs().mean().item()
     print(f"  {name}: max_diff={max_diff:.6f}, mean_diff={mean_diff:.6f}")
@@ -67,7 +63,6 @@ def compare_outputs(name: str, out1: torch.Tensor, out2: torch.Tensor) -> float:
 
 
 def save_tensor(path: Path, tensor: torch.Tensor) -> None:
-    """Save tensor to file."""
     torch.save(tensor.cpu(), path)
 
 
@@ -76,7 +71,6 @@ def main() -> int:
     print("Vision norm test: zero_centered_norm=False vs True vs HF")
     print("=" * 60)
 
-    # Record metadata
     import transformers
     metadata = {
         "timestamp": datetime.utcnow().isoformat() + "Z",
@@ -91,7 +85,6 @@ def main() -> int:
         "input_pixel_values_shape": [16, 3 * 2 * 16 * 16],
     }
 
-    # Load HF vision config
     hf_vision_config = load_hf_vision_config()
     print(
         f"Loaded HF vision_config: depth={hf_vision_config['depth']}, "
@@ -99,14 +92,12 @@ def main() -> int:
     )
     metadata["hf_vision_config"] = hf_vision_config
 
-    # Build our VisionConfig (matching HF)
     our_cfg_false = VisionConfig.from_hf_dict(hf_vision_config)
     our_cfg_false.zero_centered_norm = False
 
     our_cfg_true = VisionConfig.from_hf_dict(hf_vision_config)
     our_cfg_true.zero_centered_norm = True
 
-    # Build models
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Device: {device}")
 
@@ -118,12 +109,10 @@ def main() -> int:
         cache_dir = Path(tmpdir)
         hf_state = load_hf_vision_weights(cache_dir)
 
-    # Strip prefix
     stripped = {k.replace("model.visual.", ""): v for k, v in hf_state.items()}
 
     print(f"Loading {len(stripped)} vision tensors...")
 
-    # Load into both models
     missing_false, unexpected_false = model_false.load_state_dict(stripped, strict=False)
     missing_true, unexpected_true = model_true.load_state_dict(stripped, strict=False)
 
@@ -142,10 +131,8 @@ def main() -> int:
     metadata["missing_true"] = len(missing_true)
     metadata["unexpected_true"] = len(unexpected_true)
 
-    # Create test input
     pixel_values, grid_thw = build_test_input(our_cfg_false, device)
 
-    # Forward pass
     with torch.no_grad():
         out_false = model_false(pixel_values, grid_thw)
         out_true = model_true(pixel_values, grid_thw)
@@ -153,10 +140,8 @@ def main() -> int:
     print(f"\nOutput shape: {out_false.shape}")
     print(f"Output dtype: {out_false.dtype}")
 
-    # Compare the two
     diff_false_true = compare_outputs("False vs True", out_false, out_true)
 
-    # Try to load HF transformers for reference comparison
     hf_match_false = None
     hf_match_true = None
 
@@ -192,7 +177,6 @@ def main() -> int:
 
         print(f"HF output shape: {hf_out.shape}")
 
-        # Compare
         hf_match_false = compare_outputs("HF vs False", hf_out, out_false)
         hf_match_true = compare_outputs("HF vs True", hf_out, out_true)
 
@@ -202,7 +186,6 @@ def main() -> int:
         print(f"\nHF reference comparison failed: {e}")
         print("Install transformers from git: pip install git+https://github.com/huggingface/transformers.git")
 
-    # Summary
     print("\n" + "=" * 60)
     print("SUMMARY")
     print("=" * 60)
@@ -212,13 +195,11 @@ def main() -> int:
         print(f"HF vs False max diff:   {hf_match_false:.6f}")
         print(f"HF vs True max diff:    {hf_match_true:.6f}")
 
-        # Determine winner
         winner = "False" if hf_match_false < hf_match_true else "True"
         winner_diff = hf_match_false if winner == "False" else hf_match_true
 
         print(f"\n>>> WINNER: zero_centered_norm={winner} (diff={winner_diff:.6f})")
 
-        # Save outputs for inspection
         output_dir = Path("test_vision_norm_outputs")
         output_dir.mkdir(exist_ok=True)
         save_tensor(output_dir / "hf_output.pt", hf_out)
@@ -227,7 +208,6 @@ def main() -> int:
         save_tensor(output_dir / "pixel_values.pt", pixel_values)
         save_tensor(output_dir / "grid_thw.pt", grid_thw)
 
-        # Save metadata
         metadata["output_shapes"] = {
             "hf": list(hf_out.shape),
             "cafezin_false": list(out_false.shape),

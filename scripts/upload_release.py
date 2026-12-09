@@ -67,7 +67,6 @@ def validate_checkpoint_dir(checkpoint_dir: Path) -> dict[str, Any]:
         if not (checkpoint_dir / f).exists():
             missing.append(f)
 
-    # Check for at least one safetensors shard
     shards = list(checkpoint_dir.glob("model-*.safetensors"))
     if not shards:
         missing.append("model-*.safetensors (at least one shard)")
@@ -77,21 +76,17 @@ def validate_checkpoint_dir(checkpoint_dir: Path) -> dict[str, Any]:
             f"Checkpoint directory {checkpoint_dir} missing required files: {missing}"
         )
 
-    # Load and validate config
     config = import_config(checkpoint_dir)
     config_path = checkpoint_dir / "config.json"
     with config_path.open() as f:
         config_json = json.load(f)
 
-    # Load generation config
     gen_path = checkpoint_dir / "generation_config.json"
     with gen_path.open() as f:
         generation_config = json.load(f)
 
-    # Load tokenizer
     tokenizer = Tokenizer(checkpoint_dir / "tokenizer.json")
 
-    # Load assets
     assets = checkpoint_assets(checkpoint_dir)
 
     print(f"✓ Checkpoint validation passed")
@@ -188,7 +183,6 @@ def confirm_provenance_and_terms(
     print("  4. The model card accurately describes the model")
     print()
 
-    # In non-interactive mode (--yes), auto-confirm
     if os.environ.get("CAFEZIN_UPLOAD_YES") == "1":
         print("Auto-confirming via CAFEZIN_UPLOAD_YES=1")
         return True
@@ -218,34 +212,27 @@ def smoke_test_reload(
 
         print(f"  Copied to clean env: {clean_dir}")
 
-        # Load tokenizer from clean dir
         tokenizer = Tokenizer(clean_dir / "tokenizer.json")
         print(f"  Tokenizer loaded: vocab_size={tokenizer.vocab_size}")
 
-        # Load config from clean dir
         config = import_config(clean_dir)
         print(f"  Config loaded: {config.text.vocab_size} vocab, {config.text.num_hidden_layers} layers")
 
-        # Build model on meta device
         with torch.device("meta"):
             model = build_model(config)
         print(f"  Model built on meta device")
 
-        # Load weights (materializes on CPU)
         load_hf_checkpoint(model, clean_dir, assign=True)
         print(f"  Weights loaded")
 
-        # Recreate RoPE buffers (not in checkpoint)
         from cafezin_lm.model import TextRotaryEmbedding, VisionRotaryEmbedding
         model.model.language_model.rotary_emb = TextRotaryEmbedding(config.text)
         model.model.visual.rotary_pos_emb = VisionRotaryEmbedding(config.vision)
 
-        # Move to CPU and eval
         model = model.to("cpu")
         model.eval()
         print(f"  Model on CPU, eval mode")
 
-        # Generate
         input_ids = torch.tensor([tokenizer.encode(prompt, eos=False)], dtype=torch.long)
         eos = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else config.text.eos_token_id
 
@@ -287,7 +274,6 @@ def upload_to_hf(
 
     api = HfApi(token=token)
 
-    # Create repo if it doesn't exist
     if not dry_run:
         try:
             create_repo(repo_id, token=token, exist_ok=True, private=False)
@@ -295,19 +281,15 @@ def upload_to_hf(
         except Exception as e:
             print(f"  Warning: Could not create repo (may exist): {e}")
 
-    # Prepare files to upload
     files_to_upload = []
 
-    # All files in checkpoint directory
     for f in checkpoint_dir.rglob("*"):
         if f.is_file():
             rel_path = f.relative_to(checkpoint_dir)
             files_to_upload.append((str(rel_path), f))
 
-    # Model card
     files_to_upload.append(("README.md", model_card_content))
 
-    # Notices
     for notice, content in notices.items():
         files_to_upload.append((notice, content))
 
@@ -319,7 +301,6 @@ def upload_to_hf(
         print("  DRY RUN: Skipping actual upload")
         return "dry-run-revision"
 
-    # Upload all files
     commit_info = api.upload_folder(
         folder_path=str(checkpoint_dir),
         repo_id=repo_id,
@@ -369,7 +350,6 @@ def verify_upload(repo_id: str, revision: str, token: str | None) -> dict[str, A
 
     api = HfApi(token=token)
 
-    # List files in the repo at the revision
     files = api.list_repo_files(repo_id=repo_id, revision=revision, token=token)
 
     print(f"  Files in repo ({len(files)}):")
@@ -395,7 +375,6 @@ def verify_upload(repo_id: str, revision: str, token: str | None) -> dict[str, A
     else:
         print(f"  ✓ All required files present")
 
-    # Check for safetensors shards
     shards = [f for f in files if f.startswith("model-") and f.endswith(".safetensors")]
     print(f"  Safetensors shards: {len(shards)}")
 
@@ -528,7 +507,6 @@ def main() -> int:
         print(f"Revision: {revision_hash}")
         print(f"URL: https://huggingface.co/{args.repo_id}/tree/{revision_hash}")
 
-        # Record the release info
         release_info = {
             "repo_id": args.repo_id,
             "revision": revision_hash,
@@ -537,7 +515,6 @@ def main() -> int:
             "uploaded_files": len(list(checkpoint_dir.rglob("*"))) + len(notices) + 1,  # +1 for README
         }
 
-        # Save release record
         record_path = project_root / "release_record.json"
         record_path.write_text(json.dumps(release_info, indent=2), encoding="utf-8")
         print(f"Release record saved to: {record_path}")

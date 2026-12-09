@@ -56,18 +56,9 @@ def ordinal_dtype(name: str) -> str:
     return "F32" if any(re.search(p, name) for p in FP32_KEY_PATTERNS) else STORAGE_DTYPE
 
 
-# ---------------------------------------------------------------------------
-# spec / comparison
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class ReferenceFingerprint:
-    """Recorded shape of the published checkpoint.
-
-    Measured from the pinned repository revision using ``cafezin-lm verify``.
-    The offline check uses this digest.
-    """
+    """Recorded shape of the published checkpoint."""
 
     repo: str
     revision: str
@@ -161,10 +152,6 @@ def model_spec(
 
     Tied parameters are dropped, because the reference stores a tied ``lm_head``
     zero times — it is reconstructed from the embedding on load.
-
-    ``dtype_override`` forces one dtype for every tensor. Passing the model's own
-    dtype gives a lossless round trip; the default reproduces the reference's
-    mixed float32/bfloat16 policy.
     """
     skip = tied_alias_names(model) if drop_tied else {}
     spec: dict[str, tuple[str, tuple[int, ...]]] = {}
@@ -182,12 +169,7 @@ def model_spec(
 def spec_digest(
     spec: dict[str, tuple[str, tuple[int, ...]]], total_bytes: int | None = None
 ) -> str:
-    """Stable SHA-256 over a weight spec.
-
-    Lets verification run without network access: the reference's digest is
-    recorded in ``REFERENCE_SPEC``, so an implementation that drifts by one
-    tensor name, shape or dtype fails the offline check too.
-    """
+    """Stable SHA-256 over a weight spec."""
     import hashlib
 
     lines = [
@@ -263,9 +245,7 @@ def compare_specs(
     return report
 
 
-# ---------------------------------------------------------------------------
 # HTTP helpers (stdlib only)
-# ---------------------------------------------------------------------------
 
 
 def _http(url: str, start: int | None = None, end: int | None = None, timeout: int = 60) -> bytes:
@@ -415,11 +395,6 @@ def remote_spec(
     return result
 
 
-# ---------------------------------------------------------------------------
-# export
-# ---------------------------------------------------------------------------
-
-
 def _cast(tensor: torch.Tensor, st_dtype: str) -> torch.Tensor:
     return tensor.detach().to(st_io.ST_TO_TORCH[st_dtype])
 
@@ -453,11 +428,7 @@ def save_hf_checkpoint(
     generation_config: dict | None = None,
     dtype_override: str | None = None,
 ) -> dict:
-    """Write `model` in the reference checkpoint's layout. Returns a manifest.
-
-    Use ``dtype_override="native"`` to preserve the tensor dtypes, or pass a
-    SafeTensors dtype such as ``"F32"``. The default uses the reference policy.
-    """
+    """Write `model` in the reference checkpoint's layout. Returns a manifest."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     cfg = cfg or model.cfg  # type: ignore[attr-defined]
@@ -538,11 +509,7 @@ def read_hf_state(src: str | Path) -> tuple[dict[str, torch.Tensor], dict | None
 def load_hf_checkpoint(
     model: nn.Module, src: str | Path, strict: bool = True, *, assign: bool = False
 ) -> dict[str, torch.Tensor]:
-    """Validate a checkpoint before loading it and preserve tied parameters.
-
-    Assignment materializes weights built on the meta device in storage dtype.
-    Use assignment before constructing any optimizer.
-    """
+    """Validate a checkpoint before loading it and preserve tied parameters."""
     state, _ = read_hf_state(src)
     aliases = tied_alias_names(model)
     for alias, original in aliases.items():

@@ -46,7 +46,6 @@ def dtype_for_vocab(vocab_size: int) -> str:
 
 
 def _format_chat(messages: list[dict[str, str]]) -> str:
-    """Flatten chat messages to plain text with role markers."""
     parts = []
     for m in messages:
         role = m.get("role", "user")
@@ -144,11 +143,7 @@ def prepare(
     dtype: str | None = None,
     **source_kwargs,
 ) -> dict:
-    """Tokenize a corpus into train/val memmaps plus meta.json.
-
-    The tokenizer's file is copied next to the bins so checkpoints stay
-    self-contained.
-    """
+    """Tokenize a corpus into train/val memmaps plus meta.json."""
     if np is None:
         raise ImportError(
             "numpy is required for data preparation. Install with: pip install 'cafezin-lm[data]'"

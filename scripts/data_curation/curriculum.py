@@ -21,17 +21,7 @@ class CurriculumStage(StrEnum):
 
 @dataclass(frozen=True)
 class CurriculumSchedule:
-    """Configuration for the PT/multilingual curriculum.
-
-    The curriculum anneals from 50% PT / 50% multilingual to
-    90% PT / 10% multilingual over the course of training.
-
-    Args:
-        initial_pt_ratio: Starting PT ratio (default 0.5 = 50/50).
-        final_pt_ratio: Final PT ratio (default 0.9 = 90/10).
-        transition_tokens: Number of tokens over which to anneal.
-        total_training_tokens: Total training tokens (for scheduling).
-    """
+    """Configuration for the PT/multilingual curriculum."""
 
     initial_pt_ratio: float = 0.5
     final_pt_ratio: float = 0.9
@@ -63,11 +53,7 @@ class CurriculumSchedule:
         }
 
     def pt_ratio_at(self, tokens_seen: int) -> float:
-        """Compute PT ratio at a given token count.
-
-        Linear annealing from initial_pt_ratio to final_pt_ratio
-        over transition_tokens, then stays at final_pt_ratio.
-        """
+        """Compute PT ratio at a given token count."""
         if tokens_seen >= self.transition_tokens:
             return self.final_pt_ratio
         if self.transition_tokens == 0:
@@ -117,16 +103,7 @@ def compute_curriculum_mix(
     multilingual_tokens: int,
     target_pt_ratio: float,
 ) -> tuple[int, int]:
-    """Compute how many tokens to sample from each corpus to achieve target ratio.
-
-    Args:
-        pt_tokens: Available PT tokens.
-        multilingual_tokens: Available multilingual tokens.
-        target_pt_ratio: Target PT ratio (0-1).
-
-    Returns:
-        Tuple of (pt_tokens_to_use, multilingual_tokens_to_use).
-    """
+    """Compute how many tokens to sample from each corpus to achieve target ratio."""
     if target_pt_ratio <= 0:
         return 0, min(multilingual_tokens, pt_tokens + multilingual_tokens)
     if target_pt_ratio >= 1:
@@ -157,26 +134,10 @@ def apply_curriculum(
     tokenizer,
     tokens_seen: int = 0,
 ) -> tuple[list[str], dict]:
-    """Apply curriculum to select documents for current training step.
-
-    This is a simplified version that selects documents based on
-    the target PT ratio at the current token count. In practice,
-    this would be used during training to sample batches.
-
-    Args:
-        pt_documents: Portuguese documents.
-        multilingual_documents: Multilingual documents.
-        schedule: Curriculum schedule.
-        tokenizer: Tokenizer to count tokens.
-        tokens_seen: Tokens already trained on.
-
-    Returns:
-        Tuple of (selected_documents, mix_report).
-    """
+    """Apply curriculum to select documents for current training step."""
     pt_ratio = schedule.pt_ratio_at(tokens_seen)
     stage = schedule.stage_at(tokens_seen)
 
-    # Tokenize to count tokens (could be cached)
     pt_token_counts = [len(tokenizer.encode(doc, eos=True)) for doc in pt_documents]
     multi_token_counts = [len(tokenizer.encode(doc, eos=True)) for doc in multilingual_documents]
 
@@ -228,24 +189,9 @@ def curriculum_token_iterator(
     tokenizer,
     batch_tokens: int = 4096,
 ) -> Iterator[tuple[str, Literal["pt", "multilingual"]]]:
-    """Infinite iterator yielding documents according to curriculum schedule.
-
-    This is designed for use during training. It yields (document, source_type)
-    pairs where source_type is "pt" or "multilingual".
-
-    Args:
-        pt_documents: Portuguese documents.
-        multilingual_documents: Multilingual documents.
-        schedule: Curriculum schedule.
-        tokenizer: Tokenizer for counting.
-        batch_tokens: Target tokens per yield (approximate).
-
-    Yields:
-        (document_text, source_type) pairs.
-    """
+    """Infinite iterator yielding documents according to curriculum schedule."""
     import random
 
-    # Shuffle once per epoch
     rng = random.Random(42)
     pt_idx = 0
     multi_idx = 0
@@ -259,7 +205,6 @@ def curriculum_token_iterator(
     while True:
         pt_ratio = schedule.pt_ratio_at(tokens_seen)
 
-        # Decide which corpus to sample from
         if rng.random() < pt_ratio and pt_shuffled:
             doc = pt_shuffled[pt_idx % len(pt_shuffled)]
             pt_idx += 1
@@ -277,7 +222,6 @@ def curriculum_token_iterator(
         yield doc, source
         tokens_seen += len(tokenizer.encode(doc, eos=True))
 
-        # Reshuffle at epoch boundaries
         if pt_idx % len(pt_shuffled) == 0 and pt_shuffled:
             rng.shuffle(pt_shuffled)
         if multi_idx % len(multi_shuffled) == 0 and multi_shuffled:

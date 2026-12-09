@@ -29,12 +29,10 @@ from cafezin_lm import Tokenizer, build_model, tiny_config
 
 
 def load_portuguese_corpus(data_path: str, max_chars: int | None = None) -> str:
-    """Load Portuguese evaluation corpus."""
     path = Path(data_path)
     if path.is_file():
         text = path.read_text(encoding="utf-8")
     elif path.is_dir():
-        # Concatenate all .txt files
         texts = []
         for txt_file in path.glob("*.txt"):
             texts.append(txt_file.read_text(encoding="utf-8"))
@@ -69,12 +67,7 @@ def compute_loglikelihood_rolling(
     max_seq_len: int = 2048,
     device: str = "cuda",
 ) -> float:
-    """Compute log-likelihood rolling perplexity on text.
-
-    This mimics lm_eval's loglikelihood_rolling approach: slide a window
-    over the tokenized text and compute the likelihood of each token
-    given the previous context.
-    """
+    """Compute log-likelihood rolling perplexity on text."""
     model.eval()
     model.to(device)
 
@@ -82,10 +75,8 @@ def compute_loglikelihood_rolling(
     if len(ids) < 2:
         return float("inf")
 
-    # Convert to tensor
     input_ids = torch.tensor([ids], dtype=torch.long, device=device)
 
-    # Process in chunks of max_seq_len
     total_log_likelihood = 0.0
     total_tokens = 0
 
@@ -94,18 +85,15 @@ def compute_loglikelihood_rolling(
             end = min(start + max_seq_len, input_ids.size(1))
             chunk = input_ids[:, start:end]
 
-            # Forward pass
             logits, _ = model(chunk[:, :-1])  # Predict next token
             targets = chunk[:, 1:]
 
-            # Compute log-likelihood
             log_probs = torch.log_softmax(logits, dim=-1)
             token_log_probs = log_probs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
 
             total_log_likelihood += token_log_probs.sum().item()
             total_tokens += targets.numel()
 
-    # Average negative log-likelihood (cross-entropy)
     avg_nll = -total_log_likelihood / total_tokens
     perplexity = torch.exp(torch.tensor(avg_nll)).item()
 
@@ -119,7 +107,6 @@ def compute_bits_per_utf8_byte(
     device: str = "cuda",
 ) -> dict[str, float]:
     """Compute bits-per-UTF-8-byte metric."""
-    # Get perplexity
     perplexity = compute_loglikelihood_rolling(model, tokenizer, text, device=device)
 
     # Get average UTF-8 bytes per token
@@ -153,11 +140,9 @@ def main() -> int:
 
     args = parser.parse_args()
 
-    # Load tokenizer
     print(f"Loading tokenizer from {args.tokenizer_path}")
     tokenizer = Tokenizer(args.tokenizer_path)
 
-    # Load model
     print(f"Loading model from {args.model_path}")
     if args.config == "tiny":
         cfg = tiny_config()
@@ -169,12 +154,10 @@ def main() -> int:
     state_dict = torch.load(args.model_path, map_location="cpu", weights_only=True)
     model.load_state_dict(state_dict, strict=False)
 
-    # Load corpus
     print(f"Loading corpus from {args.data_path}")
     text = load_portuguese_corpus(args.data_path, args.max_chars)
     print(f"Corpus length: {len(text)} chars")
 
-    # Compute metric
     print("Computing bits-per-UTF-8-byte...")
     metrics = compute_bits_per_utf8_byte(model, tokenizer, text, device=args.device)
 
@@ -182,7 +165,6 @@ def main() -> int:
     for key, value in metrics.items():
         print(f"  {key}: {value:.6f}")
 
-    # Save results
     if args.output:
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)

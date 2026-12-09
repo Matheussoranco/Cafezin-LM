@@ -42,11 +42,9 @@ PORTUGUESE_TASKS = {
     "faquad": [
         "faquad_nli",
     ],
-    # XNLI Portuguese (cross-lingual NLI)
     "xnli": [
         "xnli",
     ],
-    # XQuAD Portuguese (cross-lingual QA)
     "xquad": [
         "xquad_pt",
     ],
@@ -63,7 +61,6 @@ PORTUGUESE_TASKS = {
         "flores_pt-it",
         "flores_it-pt",
     ],
-    # Perplexity on Portuguese corpora
     "perplexity": [
         "wikitext_pt",
         "c4_pt",
@@ -93,7 +90,6 @@ def build_lm_eval_command(
     include_path: str | None = None,
     model_args: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Build the lm_eval command line."""
     cmd = [
         "lm_eval",
         "--model", "hf",
@@ -146,12 +142,7 @@ def compute_bits_per_utf8_byte(
     device: str = "cuda",
     batch_size: str | int = "auto",
 ) -> dict[str, float]:
-    """Compute bits-per-UTF-8-byte metric on Portuguese text.
-
-    This uses loglikelihood_rolling to compute per-token perplexity,
-    then converts to bits per UTF-8 byte.
-    """
-    # Use lm_eval's loglikelihood_rolling for perplexity
+    """Compute bits-per-UTF-8-byte metric on Portuguese text."""
     cmd = [
         "lm_eval",
         "--model", "hf",
@@ -164,7 +155,6 @@ def compute_bits_per_utf8_byte(
 
     _ = run_evaluation(cmd)
 
-    # Parse results for perplexity and compute bits/byte
     results_file = output_dir / "perplexity" / "results.json"
     if results_file.exists():
         with open(results_file) as f:
@@ -221,7 +211,6 @@ def main() -> int:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Determine tasks to run
     if args.tasks:
         tasks = [t.strip() for t in args.tasks.split(",")]
     elif args.groups:
@@ -257,7 +246,6 @@ def main() -> int:
 
     print(f"\nResults saved to {output_dir}")
 
-    # Print summary
     results = parse_results(output_dir)
     print("\n=== Results Summary ===")
     for task, metrics in results.items():

@@ -86,21 +86,16 @@ class TrainingSettings:
 class EvaluationResults:
     """Aggregated evaluation results."""
 
-    # Language modeling
     baseline_bits_per_byte: float | None = None
     candidate_bits_per_byte: float | None = None
     bits_per_byte_diff: float | None = None
 
-    # Portuguese downstream (lm-eval)
     pt_downstream: dict[str, dict[str, float]] = field(default_factory=dict)
 
-    # Multilingual retention
     multilingual: dict[str, dict[str, float]] = field(default_factory=dict)
 
-    # Generative evaluation (Brazilian Portuguese)
     generative: dict[str, Any] = field(default_factory=dict)
 
-    # Vision norm comparison
     vision_norm: dict[str, Any] = field(default_factory=dict)
 
 
@@ -137,7 +132,6 @@ def render_model_card(data: ModelCardData) -> str:
     # Simple template rendering without Jinja2 dependency
     template = MODEL_CARD_TEMPLATE
 
-    # Build context dict
     ctx = {
         "model_version": data.model_version,
         "date": data.date,
@@ -149,13 +143,11 @@ def render_model_card(data: ModelCardData) -> str:
         "limitations": data.limitations,
     }
 
-    # Simple variable substitution for basic fields
     import re
 
     def replace_var(match):
         var_path = match.group(1).strip()
         try:
-            # Navigate nested attributes
             parts = var_path.split(".")
             val = ctx
             for part in parts:
@@ -204,7 +196,6 @@ def load_evaluation_results(
     run_eval_dir = Path(run_eval_output_dir)
     data = ModelCardData()
 
-    # Load run settings from continued pretraining
     if continued_pretrain_run_settings and Path(continued_pretrain_run_settings).exists():
         with open(continued_pretrain_run_settings) as f:
             run_settings = json.load(f)
@@ -237,13 +228,11 @@ def load_evaluation_results(
         data.candidate_checkpoint_path = run_settings.get("final_checkpoint", "")
         data.run_settings_path = str(continued_pretrain_run_settings)
 
-    # Load evaluation summary
     eval_summary_path = run_eval_dir / "evaluation_summary.json"
     if eval_summary_path.exists():
         with open(eval_summary_path) as f:
             _ = json.load(f)
 
-    # Load comparison report
     comparison_dir = run_eval_dir / "comparison"
     _ = comparison_dir / "comparison_report.md"
     comparison_json_path = comparison_dir / "comparison.json"
@@ -252,7 +241,6 @@ def load_evaluation_results(
         with open(comparison_json_path) as f:
             comparison = json.load(f)
 
-        # Extract bits per byte
         if "perplexity" in comparison:
             perp = comparison["perplexity"]
             data.evaluation.baseline_bits_per_byte = perp.get("baseline", {}).get("bits_per_byte")
@@ -262,7 +250,6 @@ def load_evaluation_results(
                     data.evaluation.candidate_bits_per_byte - data.evaluation.baseline_bits_per_byte
                 )
 
-        # Extract downstream task results
         if "tasks" in comparison:
             for task_name, task_data in comparison["tasks"].items():
                 baseline = task_data.get("baseline", {})
@@ -302,7 +289,6 @@ def load_evaluation_results(
                         "candidate": candidate.get("accuracy", candidate.get("score", 0)),
                     }
 
-    # Load generative evaluation
     if generative_output_dir and Path(generative_output_dir).exists():
         gen_results_path = Path(generative_output_dir) / "generative_eval_results.json"
         if gen_results_path.exists():
@@ -310,7 +296,6 @@ def load_evaluation_results(
                 gen_data = json.load(f)
             data.evaluation.generative = gen_data
 
-    # Load vision norm test results
     if vision_norm_output_dir and Path(vision_norm_output_dir).exists():
         vision_meta_path = Path(vision_norm_output_dir) / "metadata.json"
         if vision_meta_path.exists():
@@ -318,7 +303,6 @@ def load_evaluation_results(
                 vision_data = json.load(f)
             data.evaluation.vision_norm = vision_data
 
-    # Load tokenizer extension info
     if tokenizer_extension_output and Path(tokenizer_extension_output).exists():
         with open(tokenizer_extension_output) as f:
             tok_data = json.load(f)
@@ -336,7 +320,6 @@ def load_evaluation_results(
         )
         data.extended_tokenizer_path = tokenizer_extension_output
 
-    # Load data provenance
     if data_provenance_file and Path(data_provenance_file).exists():
         with open(data_provenance_file) as f:
             prov_data = json.load(f)
@@ -351,7 +334,6 @@ def load_evaluation_results(
             decontamination=prov_data.get("decontamination", "Not performed"),
         )
 
-    # Set default limitations if not loaded
     if not data.limitations.items:
         data.limitations.items = [
             "Continued pretraining only — no instruction tuning or RLHF alignment performed.",

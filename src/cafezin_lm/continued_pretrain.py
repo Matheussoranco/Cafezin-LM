@@ -57,7 +57,6 @@ class ContinuedPretrainConfig:
     source_revision: str = REFERENCE_REVISION
     source_cache_dir: str | None = None
 
-    # Extended tokenizer and data
     tokenizer_path: str | None = None  # Path to extended tokenizer.json
     data_dir: str = "data"
 
@@ -87,7 +86,6 @@ class ContinuedPretrainConfig:
     dtype: str = "bfloat16"
     torch_seed: int | None = None
 
-    # Resume
     resume: str | None = None
     resume_step: int | None = None
 
@@ -147,7 +145,6 @@ def download_s5nano_checkpoint(
     cache = Path(cache_dir) if cache_dir else Path.home() / ".cache" / "cafezin-lm" / "s5nano"
     cache.mkdir(parents=True, exist_ok=True)
 
-    # Download all safetensors files and config
     files = [
         "config.json",
         "generation_config.json",
@@ -159,7 +156,6 @@ def download_s5nano_checkpoint(
         "merges.txt",
     ]
 
-    # Also download all shards
     from .checkpoint import hf_files
 
     all_files = hf_files(repo, revision)
@@ -176,42 +172,26 @@ def load_s5nano_into_base(
     extended_tokenizer: Tokenizer | None = None,
     device: str = "cpu",
 ) -> tuple[CafezinLM, ModelConfig]:
-    """Load S5-nano weights into base preset, optionally growing embeddings.
-
-    Args:
-        checkpoint_dir: Path to S5-nano checkpoint directory
-        extended_tokenizer: Optional extended tokenizer for embedding growth
-        device: Device to load model on
-
-    Returns:
-        Tuple of (model, config)
-    """
+    """Load S5-nano weights into base preset, optionally growing embeddings."""
     checkpoint_dir = Path(checkpoint_dir)
 
-    # Load config from checkpoint
     from .checkpoint import import_config
 
     model_cfg = import_config(checkpoint_dir)
 
-    # Build model on meta device first
     with torch.device("meta"):
         model = build_model(model_cfg)
 
-    # Load weights with assignment (materializes on device)
     load_hf_checkpoint(model, checkpoint_dir, assign=True)
 
-    # Recreate RoPE buffers (not in checkpoint)
     from .model import TextRotaryEmbedding, VisionRotaryEmbedding
 
     model.model.language_model.rotary_emb = TextRotaryEmbedding(model_cfg.text)
     model.model.visual.rotary_pos_emb = VisionRotaryEmbedding(model_cfg.vision)
 
-    # Move to target device
     model.to(device=device)
 
-    # Grow embeddings if extended tokenizer provided
     if extended_tokenizer is not None:
-        # Need original tokenizer - load from checkpoint
         original_tokenizer_path = checkpoint_dir / "tokenizer.json"
         if original_tokenizer_path.exists():
             original_tokenizer = Tokenizer(original_tokenizer_path)
@@ -219,7 +199,6 @@ def load_s5nano_into_base(
             # Fallback: download from hub
             original_tokenizer = Tokenizer.from_hub()
 
-        # Get new tokens
         orig_vocab = original_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
         ext_vocab = extended_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
         new_tokens = [tok for tok, tid in ext_vocab.items() if tid not in orig_vocab.values()]
@@ -247,13 +226,6 @@ def continued_pretrain(
     4. Initializes fresh Adam optimizer with peak LR 3e-4, warmup 2k
     5. Trains with seq_len=2048/4096, grad_accum=32, gradient checkpointing, MTP=0.3
     6. Saves checkpoints compatible with export command
-
-    Args:
-        cfg: ContinuedPretrainConfig with all settings
-        model_cfg: Optional ModelConfig override (loaded from S5-nano if not provided)
-
-    Returns:
-        Path to final checkpoint directory
     """
     cfg = cfg or ContinuedPretrainConfig()
     _set_seed(cfg.seed)
@@ -288,10 +260,8 @@ def continued_pretrain(
         device=device,
     )
 
-    # Use loaded config if not overridden
     model_cfg = model_cfg or loaded_model_cfg
 
-    # Verify vocab size matches tokenizer if extended
     if extended_tokenizer and model_cfg.text.vocab_size != extended_tokenizer.vocab_size:
         raise ValueError(
             f"Model vocab size ({model_cfg.text.vocab_size}) != "
@@ -326,7 +296,6 @@ def continued_pretrain(
 
     state = TrainingState()
 
-    # Resume handling
     if cfg.resume:
         print(f"Resuming from {cfg.resume}")
         state = load_checkpoint(model, optimizer, scheduler, cfg.resume, device)
@@ -354,7 +323,6 @@ def continued_pretrain(
         f"warmup: {cfg.warmup_steps}"
     )
 
-    # Record run settings
     run_settings = {
         "continued_pretrain_config": cfg.to_dict(),
         "model_config": model_cfg.to_dict(),
@@ -404,7 +372,6 @@ def continued_pretrain(
         dt = time.perf_counter() - t0
         step_times.append(dt)
 
-        # Track peak memory
         if device.startswith("cuda"):
             peak_memory = max(peak_memory, torch.cuda.max_memory_allocated() / 1e9)
 
@@ -419,7 +386,6 @@ def continued_pretrain(
                 f"peak mem: {peak_memory:.2f} GB"
             )
 
-            # Update run settings with latest metrics
             run_settings["peak_memory_gb"] = round(peak_memory, 2)
             run_settings["throughput_tokens_per_sec"] = round(avg_tps, 1)
             run_settings["current_step"] = state.step
@@ -437,13 +403,11 @@ def continued_pretrain(
         if cfg.save_every > 0 and state.step < cfg.steps and state.step % cfg.save_every == 0:
             save_checkpoint(model, optimizer, scheduler, state, cfg.to_train_config(), model_cfg)
 
-    # Final checkpoint
     final_checkpoint = save_checkpoint(
         model, optimizer, scheduler, state, cfg.to_train_config(), model_cfg
     )
     print(f"Training complete. Final checkpoint: {final_checkpoint}")
 
-    # Update final run settings
     run_settings["final_checkpoint"] = str(final_checkpoint)
     run_settings["end_step"] = state.step
     run_settings["total_tokens_seen"] = state.tokens_seen
@@ -461,14 +425,10 @@ def smoke_test_cpu(
     prompt: str = "Olá, mundo!",
     max_new: int = 32,
 ) -> str:
-    """Smoke test: clean reload and text generation on CPU fixture.
-
-    Exercises: init -> train -> checkpoint -> export -> clean reload -> generate
-    """
+    """Smoke test: clean reload and text generation on CPU fixture."""
     checkpoint_dir = Path(checkpoint_dir)
     tokenizer_path = Path(tokenizer_path)
 
-    # Export checkpoint to HF format
     from .cli import _checkpoint_model
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -477,7 +437,6 @@ def smoke_test_cpu(
         assets = checkpoint_assets(
             checkpoint_dir.parent if checkpoint_dir.is_dir() else checkpoint_dir
         )
-        # Use extended tokenizer
         assets["tokenizer.json"] = tokenizer_path.read_bytes()
 
         save_hf_checkpoint(
@@ -488,7 +447,6 @@ def smoke_test_cpu(
             dtype_override="native",
         )
 
-        # Clean reload on CPU
         tok = Tokenizer(tokenizer_path)
         from .checkpoint import import_config, load_hf_checkpoint
 
@@ -496,7 +454,6 @@ def smoke_test_cpu(
         model2 = build_model(cfg).to("cpu")
         load_hf_checkpoint(model2, export_dir, assign=True)
 
-        # Generate
         model2.eval()
         input_ids = torch.tensor([tok.encode(prompt, eos=False)], dtype=torch.long)
         eos = tok.eos_token_id if tok.eos_token_id is not None else cfg.text.eos_token_id

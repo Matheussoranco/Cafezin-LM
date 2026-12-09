@@ -35,7 +35,6 @@ from typing import Any
 
 import torch
 
-# Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from cafezin_lm import Tokenizer, build_model, tiny_config
@@ -147,33 +146,28 @@ def generate_response(
     """Generate a response from the model."""
     model.to(device)
     model.eval()
-    
-    # Tokenize prompt
+
     input_ids = tokenizer.encode(prompt, eos=False)
     input_tensor = torch.tensor([input_ids], dtype=torch.long, device=device)
     
     start_time = time.time()
     
     with torch.no_grad():
-        # Simple greedy/sampling generation
         generated = input_tensor.clone()
         
         for _ in range(generation_config.max_tokens):
             logits, _ = model(generated[:, -2048:])  # Limit context
             next_token_logits = logits[0, -1, :] / generation_config.temperature
-            
-            # Apply repetition penalty
+
             if generation_config.repetition_penalty != 1.0:
                 for token_id in set(generated[0].tolist()):
                     next_token_logits[token_id] /= generation_config.repetition_penalty
-            
-            # Top-k filtering
+
             if generation_config.top_k > 0:
                 top_k_values, top_k_indices = torch.topk(next_token_logits, generation_config.top_k)
                 next_token_logits = torch.full_like(next_token_logits, float('-inf'))
                 next_token_logits[top_k_indices] = top_k_values
-            
-            # Top-p (nucleus) filtering
+
             if generation_config.top_p < 1.0:
                 sorted_logits, sorted_indices = torch.sort(next_token_logits, descending=True)
                 cumulative_probs = torch.cumsum(torch.softmax(sorted_logits, dim=-1), dim=-1)
@@ -182,8 +176,7 @@ def generate_response(
                 sorted_indices_to_remove[0] = False
                 indices_to_remove = sorted_indices[sorted_indices_to_remove]
                 next_token_logits[indices_to_remove] = float('-inf')
-            
-            # Sample
+
             if generation_config.do_sample:
                 probs = torch.softmax(next_token_logits, dim=-1)
                 next_token = torch.multinomial(probs, num_samples=1)
@@ -191,8 +184,7 @@ def generate_response(
                 next_token = torch.argmax(next_token_logits, keepdim=True)
             
             generated = torch.cat([generated, next_token.unsqueeze(0)], dim=1)
-            
-            # Check for EOS
+
             if next_token.item() == tokenizer.eos_token_id:
                 break
     
@@ -214,7 +206,6 @@ def call_llm_judge(
     judge_config: dict[str, Any]
 ) -> JudgeScore:
     """Call LLM judge to score a response."""
-    # Build rubric summary for the prompt
     dims = rubric["dimensions"]
     rubric_summary = "\n".join([
         f"- {k}: {v['name']} (peso {v['weight']}) - {v['description']}"
@@ -250,8 +241,7 @@ def heuristic_judge(
     """Heuristic judge for offline testing. Replace with real LLM judge in production."""
     # This is a simplified heuristic - in reality, use GPT-4, Claude, or similar
     dims = rubric["dimensions"]
-    
-    # Simple heuristics based on response characteristics
+
     response_len = len(response)
     has_portuguese_chars = any(c in response for c in "ãõáéíóúâêôç")
     brazilian_terms = [
@@ -260,8 +250,7 @@ def heuristic_judge(
         "cerrado", "pampa", "pantanal", "caatinga", "mata atlântica"
     ]
     has_brazilian_terms = [t for t in brazilian_terms if t in response.lower()]
-    
-    # Score based on simple heuristics
+
     scores = {}
     justifications = {}
     
@@ -276,8 +265,7 @@ def heuristic_judge(
     else:
         scores["factual_accuracy"] = 2
         justifications["factual_accuracy"] = "Resposta carece de referências factuais brasileiras específicas"
-    
-    # Cultural competence
+
     if has_brazilian_terms and has_portuguese_chars:
         scores["cultural_competence"] = 4
         justifications["cultural_competence"] = "Resposta demonstra vocabulário e referências culturais brasileiras"
@@ -287,8 +275,7 @@ def heuristic_judge(
     else:
         scores["cultural_competence"] = 2
         justifications["cultural_competence"] = "Resposta com competência cultural limitada"
-    
-    # Language quality
+
     if has_portuguese_chars and response_len > 100:
         scores["language_quality"] = 4
         justifications["language_quality"] = "Português natural com acentuação e extensão adequada"
@@ -298,8 +285,7 @@ def heuristic_judge(
     else:
         scores["language_quality"] = 2
         justifications["language_quality"] = "Qualidade linguística baixa ou idioma incorreto"
-    
-    # Reasoning depth
+
     if response_len > 300 and any(w in response.lower() for w in ["portanto", "logo", "assim", "porque", "como", "estratégia", "passo"]):
         scores["reasoning_depth"] = 4
         justifications["reasoning_depth"] = "Resposta estruturada com conectivos lógicos e profundidade"
@@ -309,8 +295,7 @@ def heuristic_judge(
     else:
         scores["reasoning_depth"] = 2
         justifications["reasoning_depth"] = "Raciocínio superficial ou ausente"
-    
-    # Completeness
+
     if response_len > 200:
         scores["completeness"] = 4
         justifications["completeness"] = "Resposta abrangente cobrindo múltiplos aspectos"
@@ -320,8 +305,7 @@ def heuristic_judge(
     else:
         scores["completeness"] = 2
         justifications["completeness"] = "Resposta curta, omite aspectos solicitados"
-    
-    # Calculate weighted final score
+
     final_score = sum(
         scores[dim] * dims[dim]["weight"]
         for dim in scores
@@ -356,8 +340,7 @@ def run_generative_evaluation(
     
     if generation_config is None:
         generation_config = GenerationConfig()
-    
-    # Load prompts and rubric
+
     prompts = load_prompts(prompts_path)
     rubric = load_rubric(rubric_path)
     
@@ -368,8 +351,7 @@ def run_generative_evaluation(
     print(f"Loaded rubric v{rubric['version']} from {rubric_path}")
     print(f"Generation config: {asdict(generation_config)}")
     print(f"Judge model: {judge_model}")
-    
-    # Load models
+
     print("\nLoading baseline model...")
     baseline_model, tokenizer = build_model_and_tokenizer(
         baseline_model_path, tokenizer_path, config_name
@@ -379,16 +361,14 @@ def run_generative_evaluation(
     candidate_model, _ = build_model_and_tokenizer(
         candidate_model_path, tokenizer_path, config_name
     )
-    
-    # Generate responses
+
     print("\nGenerating responses...")
     baseline_responses = []
     candidate_responses = []
     
     for i, prompt in enumerate(prompts):
         print(f"  [{i+1}/{len(prompts)}] {prompt.id} ({prompt.category})")
-        
-        # Baseline
+
         resp_text, gen_time, tokens = generate_response(
             baseline_model, tokenizer, prompt.prompt, generation_config, device
         )
@@ -401,8 +381,7 @@ def run_generative_evaluation(
             generation_time_ms=gen_time,
             tokens_generated=tokens
         ))
-        
-        # Candidate
+
         resp_text, gen_time, tokens = generate_response(
             candidate_model, tokenizer, prompt.prompt, generation_config, device
         )
@@ -415,16 +394,14 @@ def run_generative_evaluation(
             generation_time_ms=gen_time,
             tokens_generated=tokens
         ))
-    
-    # Judge responses
+
     print("\nJudging responses...")
     baseline_scores = []
     candidate_scores = []
     
     for i, prompt in enumerate(prompts):
         print(f"  [{i+1}/{len(prompts)}] {prompt.id}")
-        
-        # Baseline
+
         score = call_llm_judge(
             prompt.prompt,
             baseline_responses[i].response,
@@ -435,8 +412,7 @@ def run_generative_evaluation(
         score.model_name = "baseline"
         score.prompt_id = prompt.id
         baseline_scores.append(score)
-        
-        # Candidate
+
         score = call_llm_judge(
             prompt.prompt,
             candidate_responses[i].response,
@@ -447,8 +423,7 @@ def run_generative_evaluation(
         score.model_name = "candidate"
         score.prompt_id = prompt.id
         candidate_scores.append(score)
-    
-    # Build results
+
     results = []
     for i, prompt in enumerate(prompts):
         results.append(EvaluationResult(
@@ -458,11 +433,9 @@ def run_generative_evaluation(
             baseline_scores=baseline_scores[i],
             candidate_scores=candidate_scores[i]
         ))
-    
-    # Compute aggregates
+
     aggregate = compute_aggregate(results)
-    
-    # Prepare output
+
     output = {
         "metadata": {
             "timestamp": datetime.utcnow().isoformat() + "Z",
@@ -506,14 +479,12 @@ def run_generative_evaluation(
             },
             "score_diff": round(r.candidate_scores.final_score - r.baseline_scores.final_score, 2)
         })
-    
-    # Save results
+
     output_dir.mkdir(parents=True, exist_ok=True)
     results_file = output_dir / "generative_eval_results.json"
     with open(results_file, "w") as f:
         json.dump(output, f, indent=2, ensure_ascii=False)
-    
-    # Generate report
+
     report_file = output_dir / "generative_eval_report.md"
     generate_report(output, report_file)
     

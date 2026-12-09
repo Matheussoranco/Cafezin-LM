@@ -31,19 +31,8 @@ from .config import ModelConfig, TextConfig, VisionConfig
 CHUNK_SIZE = 64
 
 
-# ---------------------------------------------------------------------------
-# normalisation
-# ---------------------------------------------------------------------------
-
-
 class RMSNormZeroCentered(nn.Module):
-    """RMSNorm whose weight is a *delta* around 1: `out = norm(x) * (1 + w)`.
-
-    Initialised to zeros so a fresh model behaves like an unweighted RMSNorm.
-    This is not a stylistic choice — the reference checkpoint is stored this way
-    (see docs/architecture.md); loading the weights with a plain `w` scale would
-    be wrong by a per-channel offset.
-    """
+    """RMSNorm whose weight is a *delta* around 1: `out = norm(x) * (1 + w)`."""
 
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
@@ -108,11 +97,6 @@ class LayerNorm(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         weight = (1.0 + self.weight) if self.zero_centered else self.weight
         return F.layer_norm(x, (x.shape[-1],), weight, self.bias, self.eps)
-
-
-# ---------------------------------------------------------------------------
-# rotary embeddings
-# ---------------------------------------------------------------------------
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -217,11 +201,6 @@ class VisionRotaryEmbedding(nn.Module):
         return torch.cat([freq_hw, freq_hw], dim=-1)
 
 
-# ---------------------------------------------------------------------------
-# linear attention: the gated delta rule
-# ---------------------------------------------------------------------------
-
-
 def l2norm(x: torch.Tensor, dim: int = -1, eps: float = 1e-6) -> torch.Tensor:
     inv_norm = torch.rsqrt((x * x).sum(dim=dim, keepdim=True) + eps)
     return x * inv_norm
@@ -240,8 +219,6 @@ def chunk_gated_delta_rule(
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Chunked gated delta rule (the training-time linear-attention kernel).
 
-    The recurrence this evaluates, per token t and head h, is
-
         S_t = S_{t-1} * exp(g_t) * (I - beta_t k_t k_t^T) + beta_t v_t k_t^T
         o_t = S_t^T q_t
 
@@ -249,9 +226,6 @@ def chunk_gated_delta_rule(
     over tokens, it splits the sequence into chunks and solves each chunk's
     "UT transform" (a unit lower-triangular system) so the intra-chunk part is a
     few matmuls, then scans the per-chunk states.
-
-    Shapes in: q/k (B, T, Hk, Dk), v (B, T, Hv, Dv), g/beta (B, T, Hv).
-    Shapes out: o (B, T, Hv, Dv) and optionally the final state (B, Hv, Dk, Dv).
     """
     initial_dtype = query.dtype
     batch_size, sequence_length, num_k_heads, k_head_dim = key.shape
@@ -511,11 +485,6 @@ class GatedDeltaNet(nn.Module):
         return self.out_proj(core_attn_out)
 
 
-# ---------------------------------------------------------------------------
-# full attention
-# ---------------------------------------------------------------------------
-
-
 class Attention(nn.Module):
     """Full attention with GQA and a sigmoid gate on the output (attn_output_gate)."""
 
@@ -557,7 +526,6 @@ class Attention(nn.Module):
         head_shape = (batch_size, seq_len, -1, self.head_dim)
 
         if self.attn_output_gate:
-            # q_proj emits [query, gate] interleaved per head.
             q_proj, gate = torch.chunk(
                 self.q_proj(hidden_states).view(batch_size, seq_len, -1, self.head_dim * 2),
                 2,
@@ -685,21 +653,8 @@ class DecoderLayer(nn.Module):
         return hidden_states
 
 
-# ---------------------------------------------------------------------------
-# multi-token prediction
-# ---------------------------------------------------------------------------
-
-
 class MTP(nn.Module):
-    """One-layer multi-token-prediction head (inferred wiring — see module docstring).
-
-    Given the trunk's hidden state at position i and the embedding of token
-    i+1, it fuses the two and runs a single full-attention block to predict
-    token i+2. Weight names follow the checkpoint (``mtp.fc``,
-    ``mtp.pre_fc_norm_*``, ``mtp.layers.*``, ``mtp.norm``); embeddings and the
-    output projection are shared with the trunk, matching
-    ``mtp_use_dedicated_embeddings: false`` and the tied ``lm_head``.
-    """
+    """One-layer multi-token-prediction head (inferred wiring — see module docstring)."""
 
     def __init__(self, cfg: TextConfig) -> None:
         super().__init__()
@@ -730,11 +685,6 @@ class MTP(nn.Module):
         for layer in self.layers:
             fused = layer(fused, cos, sin)
         return self.norm(fused)
-
-
-# ---------------------------------------------------------------------------
-# vision tower
-# ---------------------------------------------------------------------------
 
 
 class VisionPatchEmbed(nn.Module):
@@ -970,7 +920,6 @@ class VisionModel(nn.Module):
         return self.merger(hidden_states)
 
     def _merge(self, hidden_states: torch.Tensor, grid_thw: torch.Tensor) -> torch.Tensor:
-        """Reorder the flattened (t, h, w) tokens into 2x2 spatial groups."""
         merge = self.spatial_merge_size
         hidden_size = self.cfg.hidden_size
         chunks = []
@@ -985,19 +934,9 @@ class VisionModel(nn.Module):
         return torch.cat(chunks, dim=0)
 
 
-# ---------------------------------------------------------------------------
-# top-level model
-# ---------------------------------------------------------------------------
-
-
 class GenerationCache:
     """Incremental-decode state: conv windows and recurrent states for the linear
     layers, growing K/V for the full-attention layers.
-
-    The two halves of the layer mix need different kinds of memory, which is the
-    point of the architecture: the linear layers keep a fixed-size per-head state
-    no matter how long the context gets, while the full-attention layers keep a
-    KV cache. ``prefill_length`` is how far the KV tensors have already been filled.
     """
 
     def __init__(self, cfg: ModelConfig, batch_size: int, device: torch.device | str) -> None:
@@ -1009,7 +948,6 @@ class GenerationCache:
         self._kv: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self.prefill_length = 0
 
-    # linear attention -------------------------------------------------
     def conv_state(self, layer_idx: int, conv_dim: int) -> torch.Tensor:
         state = self._conv.get(layer_idx)
         if state is None:
@@ -1038,7 +976,6 @@ class GenerationCache:
     def set_recurrent_state(self, layer_idx: int, state: torch.Tensor) -> None:
         self._recurrent[layer_idx] = state
 
-    # full attention ---------------------------------------------------
     def append_kv(
         self, layer_idx: int, key: torch.Tensor, value: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -1178,12 +1115,7 @@ class Model(nn.Module):
 
 
 class CafezinLM(nn.Module):
-    """The whole model: loss-bearing head over `Model` plus the MTP module.
-
-    ``lm_head`` shares the token embedding (the checkpoint stores no
-    ``lm_head.weight``), so a trained model's file layout is exactly the
-    reference's.
-    """
+    """The whole model: loss-bearing head over `Model` plus the MTP module."""
 
     def __init__(self, cfg: ModelConfig | None = None) -> None:
         super().__init__()
@@ -1197,7 +1129,6 @@ class CafezinLM(nn.Module):
         self.apply(self._init_weights)
         self._init_gated_delta()
 
-    # -- initialisation --------------------------------------------------
     def _init_weights(self, module: nn.Module) -> None:
         if isinstance(module, (nn.Linear, nn.Conv1d, nn.Conv3d, nn.Embedding)):
             nn.init.normal_(module.weight, mean=0.0, std=self.cfg.text.initializer_range)
@@ -1210,7 +1141,6 @@ class CafezinLM(nn.Module):
             nn.init.ones_(module.weight)
 
     def _init_gated_delta(self) -> None:
-        """Per-block overrides the reference applies after the generic pass."""
         for module in self.modules():
             if isinstance(module, GatedDeltaNet):
                 nn.init.ones_(module.dt_bias)
@@ -1222,7 +1152,6 @@ class CafezinLM(nn.Module):
             elif isinstance(module, RMSNormGated):
                 nn.init.ones_(module.weight)
 
-    # -- helpers ---------------------------------------------------------
     def num_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
@@ -1236,7 +1165,6 @@ class CafezinLM(nn.Module):
                 return p.dtype
         return torch.float32
 
-    # -- forward ---------------------------------------------------------
     def forward(
         self,
         input_ids: torch.Tensor,
@@ -1315,12 +1243,7 @@ class CafezinLM(nn.Module):
         eos_token_id: int | None = None,
         vocab_limit: int | None = None,
     ) -> torch.Tensor:
-        """Incremental decode using the linear-attention state cache.
-
-        Prefill runs the chunked kernel; each new token then runs the recurrent
-        one against the carried state, which is the behaviour the architecture
-        exists for — constant memory per linear layer regardless of context.
-        """
+        """Incremental decode using the linear-attention state cache."""
         self.eval()
         device = next(self.parameters()).device
         input_ids = input_ids.to(device)
@@ -1392,10 +1315,7 @@ def parameter_count_breakdown(model: CafezinLM) -> dict[str, int]:
 
 
 def parameter_count_estimate(text: TextConfig) -> int:
-    """Text-decoder parameter count without instantiating anything (for budgeting).
-
-    Counts the tied embedding once, since no separate ``lm_head`` is stored.
-    """
+    """Text-decoder parameter count without instantiating anything (for budgeting)."""
     h = text.hidden_size
     emb = text.vocab_size * h
     mlp = 3 * h * text.intermediate_size
@@ -1410,7 +1330,7 @@ def parameter_count_estimate(text: TextConfig) -> int:
         + text.linear_value_head_dim  # gated norm (per-head width, not per-head count)
     )
     full = (
-        text.num_attention_heads * text.head_dim * 2 * h  # q_proj (query + gate)
+        text.num_attention_heads * text.head_dim * 2 * h
         + 2 * text.num_key_value_heads * text.head_dim * h  # k_proj, v_proj
         + text.num_attention_heads * text.head_dim * h  # o_proj
         + 2 * text.head_dim  # q_norm, k_norm

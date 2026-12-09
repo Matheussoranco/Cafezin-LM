@@ -23,7 +23,6 @@ from cafezin_lm.cli import main
 
 
 def test_token_dataset_basic():
-    """TokenDataset reads and batches uint32 memmaps."""
     with tempfile.TemporaryDirectory() as tmp:
         tokens = np.arange(1000, dtype=np.uint32)
         bin_path = os.path.join(tmp, "train.bin")
@@ -44,7 +43,6 @@ def test_token_dataset_basic():
 
 
 def test_token_dataset_requires_enough_tokens():
-    """TokenDataset rejects files with <2 tokens."""
     with tempfile.TemporaryDirectory() as tmp:
         bin_path = os.path.join(tmp, "small.bin")
         np.array([1], dtype=np.uint32).tofile(bin_path)
@@ -156,7 +154,6 @@ def test_prepare_train_resume_export_generate(tmp_path, local_tokenizer, capsys)
 
 
 def test_prepare_rejects_oversized_vocab():
-    """prepare() rejects vocab > 65535 for uint16."""
     from cafezin_lm.data import dtype_for_vocab
 
     assert dtype_for_vocab(70000) == "uint32"
@@ -165,7 +162,6 @@ def test_prepare_rejects_oversized_vocab():
 
 
 def test_train_config_defaults():
-    """TrainConfig has sensible defaults."""
     cfg = TrainConfig()
     assert cfg.batch_size == 4
     assert cfg.grad_accum == 8
@@ -174,7 +170,6 @@ def test_train_config_defaults():
 
 
 def test_train_tiny_smoke():
-    """Tiny Cafezin LM trains for 1 step without errors."""
     with tempfile.TemporaryDirectory() as tmp:
         cfg = tiny_config()
 
@@ -188,7 +183,6 @@ def test_train_tiny_smoke():
         train_tokens.tofile(train_path)
         val_tokens.tofile(val_path)
 
-        # Write meta.json
         meta = {
             "vocab_size": cfg.text.vocab_size,
             "n_docs": 1,
@@ -232,7 +226,6 @@ def test_train_tiny_smoke():
 
 
 def test_load_meta():
-    """load_meta reads the meta.json correctly."""
     with tempfile.TemporaryDirectory() as tmp:
         data_dir = os.path.join(tmp, "data")
         os.makedirs(data_dir)

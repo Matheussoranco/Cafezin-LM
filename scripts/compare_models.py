@@ -58,7 +58,6 @@ def run_evaluation(
         print(f"Evaluation failed: {result.stderr}")
         return {}
 
-    # Parse results
     results = {}
     for result_file in output_dir.rglob("results_*.json"):
         with open(result_file) as f:
@@ -99,7 +98,6 @@ def compare_results(
             }
             continue
 
-        # Compare primary metrics
         task_diff = {}
         for metric in set(base.keys()) | set(cand.keys()):
             base_val = base.get(metric)
@@ -117,7 +115,6 @@ def compare_results(
                     "regressed": diff < -threshold if "loss" not in metric.lower() and "perplexity" not in metric.lower() else diff > threshold,
                 }
 
-                # Update summary
                 if task_diff[metric]["improved"]:
                     comparison["summary"]["improved"] += 1
                 elif task_diff[metric]["regressed"]:
@@ -228,11 +225,9 @@ def main() -> int:
     baseline_dir.mkdir(parents=True, exist_ok=True)
     candidate_dir.mkdir(parents=True, exist_ok=True)
 
-    # Determine tasks
     if args.tasks:
         tasks = [t.strip() for t in args.tasks.split(",")]
     else:
-        # Default Portuguese tasks
         tasks = [
             "assin_paraphrase",
             "assin_entailment",
@@ -246,7 +241,6 @@ def main() -> int:
             "wikitext_pt",
         ]
 
-    # Run evaluations
     print("=" * 60)
     print("Evaluating baseline model")
     print("=" * 60)
@@ -275,13 +269,11 @@ def main() -> int:
         include_path=args.include_path,
     )
 
-    # Compare results
     print("\n" + "=" * 60)
     print("Comparing results")
     print("=" * 60)
     comparison = compare_results(baseline_results, candidate_results, threshold=args.threshold)
 
-    # Save detailed results
     with open(output_dir / "baseline_results.json", "w") as f:
         json.dump(baseline_results, f, indent=2)
     with open(output_dir / "candidate_results.json", "w") as f:
@@ -289,7 +281,6 @@ def main() -> int:
     with open(output_dir / "comparison.json", "w") as f:
         json.dump(comparison, f, indent=2)
 
-    # Generate report
     generate_report(
         comparison,
         args.baseline_name,
@@ -300,7 +291,6 @@ def main() -> int:
     print(f"\nResults saved to {output_dir}")
     print(f"Report: {output_dir / 'comparison_report.md'}")
 
-    # Print summary
     summary = comparison["summary"]
     print(f"\nSummary: {summary['improved']} improved, {summary['regressed']} regressed, {summary['unchanged']} unchanged")
 

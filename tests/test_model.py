@@ -78,11 +78,6 @@ def test_linear_attn_chunk_vs_recurrent_equivalence():
 
 
 def test_full_attention_output_gate():
-    """The full-attention block applies a sigmoid gate to its output.
-
-    The q_proj projects to 2*head_dim (query + gate), the gate is applied
-    element-wise to the attention output, then o_proj projects back.
-    """
     cfg = tiny_config()
     model = build_model(cfg, seed=123)
     model.eval()
@@ -104,9 +99,6 @@ def test_full_attention_output_gate():
 
 
 def test_mtp_forward_shape():
-    """The MTP head takes trunk hidden states and next-token embeddings,
-    fuses them, and produces logits for the token two steps ahead.
-    """
     cfg = tiny_config()
     model = build_model(cfg, seed=7)
     model.eval()
@@ -122,11 +114,6 @@ def test_mtp_forward_shape():
 
 
 def test_generation_prefill_then_recurrent_consistency():
-    """Prefill with chunked path, then decode with recurrent path.
-
-    Uses a FIXED known sequence: prefill on prefix, then decode step-by-step
-    on KNOWN suffix tokens (teacher forcing), comparing logits at each step.
-    """
     cfg = tiny_config()
     model = build_model(cfg, seed=42)
     model.eval()

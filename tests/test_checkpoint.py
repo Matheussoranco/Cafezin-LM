@@ -84,7 +84,6 @@ def test_export_round_trip_f32():
 
 
 def test_export_bf16_round_trip_lossy():
-    """bf16 round-trip preserves values to bf16 precision only."""
     cfg = tiny_config()
     model = build_model(cfg, seed=7)
     model.eval()
@@ -103,7 +102,6 @@ def test_export_bf16_round_trip_lossy():
 
 
 def test_export_matches_reference_spec():
-    """Export of the full preset with reference policy must match the spec."""
     cfg = ModelConfig()
     with torch.device("meta"):
         model = build_model(cfg)
@@ -147,7 +145,6 @@ def test_model_spec_excludes_lm_head():
 
 
 def test_offline_verify_parity():
-    """The full preset's weight spec matches the recorded reference fingerprint."""
     cfg = ModelConfig()
     with torch.device("meta"):
         model = build_model(cfg)

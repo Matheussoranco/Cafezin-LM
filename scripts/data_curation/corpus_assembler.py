@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 
 
 def _utcnow_iso() -> str:
-    """Return current UTC time as ISO format string with Z suffix."""
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
@@ -46,7 +45,6 @@ class CorpusSource:
     revision: str | None = None
     """Dataset revision/commit hash for reproducibility."""
 
-    # Brazilian Portuguese selection criteria
     br_pt_criteria: dict | None = None
     """Criteria for Brazilian Portuguese selection:
     - For Common Crawl: {'country_code': 'BR', 'language_score_threshold': 0.9}
@@ -155,11 +153,7 @@ class CorpusProvenance:
 
 
 def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource]:
-    """Get default Portuguese corpus sources with documented revisions.
-
-    These revisions are pinned for reproducibility. Update with actual
-    revision hashes when datasets are frozen.
-    """
+    """Get default Portuguese corpus sources with documented revisions."""
     return [
         CorpusSource(
             name="mc4-pt",
@@ -218,10 +212,7 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
 
 
 def multilingual_sources(max_docs: int | None = None) -> list[CorpusSource]:
-    """Get multilingual replay sources (non-Portuguese).
-
-    Used for the multilingual portion of the curriculum.
-    """
+    """Get multilingual replay sources (non-Portuguese)."""
     return [
         CorpusSource(
             name="mc4-multilingual",
@@ -253,16 +244,7 @@ def assemble_portuguese_corpus(
     provenance: CorpusProvenance | None = None,
     streaming: bool = True,
 ) -> tuple[Iterator[str], CorpusProvenance]:
-    """Assemble Portuguese corpus from multiple sources.
-
-    Args:
-        sources: List of CorpusSource specifications. If None, uses defaults.
-        provenance: Optional CorpusProvenance to record to. Creates new if None.
-        streaming: Whether to use streaming mode (memory efficient).
-
-    Returns:
-        Tuple of (document iterator, provenance record).
-    """
+    """Assemble Portuguese corpus from multiple sources."""
     from datasets import load_dataset
 
     if sources is None:
@@ -307,14 +289,11 @@ def assemble_portuguese_corpus(
                     if not text or not isinstance(text, str):
                         continue
 
-                    # Apply language filter if specified
                     if source.language_filter:
-                        # Check if row has language field
                         lang = row.get("language", row.get("lang", None))
                         if lang and lang != source.language_filter:
                             continue
 
-                    # Apply Brazilian Portuguese criteria
                     if source.br_pt_criteria and not _matches_br_pt_criteria(row, source.br_pt_criteria):
                         continue
 
@@ -335,22 +314,17 @@ def assemble_portuguese_corpus(
 
 
 def _matches_br_pt_criteria(row: dict, criteria: dict) -> bool:
-    """Check if a row matches Brazilian Portuguese selection criteria."""
-    # Country code check (for Common Crawl)
     if "country_code" in criteria and row.get("country_code", "").upper() != criteria["country_code"].upper():
         return False
 
-    # Language score threshold
     if "language_score_threshold" in criteria:
         score = row.get("language_score", row.get("lang_score", 1.0))
         if score < criteria["language_score_threshold"]:
             return False
 
-    # Content type
     if "content_type" in criteria and row.get("content_type", "") != criteria["content_type"]:
         return False
 
-    # Wikipedia variant
     if criteria.get("include_br_variant"):
         # For Wikipedia, we accept all pt but could filter by region
         pass
@@ -366,36 +340,21 @@ def filter_and_deduplicate(
     deduplicate: bool = True,
     dedup_method: Literal["exact", "minhash"] = "exact",
 ) -> tuple[list[str], CorpusProvenance]:
-    """Filter and deduplicate documents.
-
-    Args:
-        documents: Iterator of document texts.
-        provenance: Provenance record to update.
-        min_doc_chars: Minimum document length in characters.
-        max_doc_chars: Maximum document length in characters.
-        deduplicate: Whether to deduplicate.
-        dedup_method: Deduplication method ('exact' or 'minhash').
-
-    Returns:
-        Tuple of (filtered documents list, updated provenance).
-    """
+    """Filter and deduplicate documents."""
     docs = list(documents)
     provenance.add_filtering_step(
         "initial_load", 0, len(docs), {"total_loaded": len(docs)}
     )
 
-    # Length filtering
     before = len(docs)
     docs = [d for d in docs if min_doc_chars <= len(d) <= max_doc_chars]
     provenance.add_filtering_step(
         "length_filter", before, len(docs), {"min_chars": min_doc_chars, "max_chars": max_doc_chars}
     )
 
-    # Deduplication
     if deduplicate and docs:
         before = len(docs)
         if dedup_method == "exact":
-            # Exact deduplication using content hashes
             seen = set()
             unique_docs = []
             for doc in docs:
@@ -405,7 +364,6 @@ def filter_and_deduplicate(
                     unique_docs.append(doc)
             docs = unique_docs
         else:
-            # MinHash deduplication (placeholder - would need datasketch)
             provenance.add_note("MinHash deduplication not implemented; falling back to exact")
             seen = set()
             unique_docs = []
@@ -431,31 +389,16 @@ def split_train_eval(
     eval_fraction: float = 0.01,
     seed: int = 42,
 ) -> tuple[list[str], list[str], CorpusProvenance]:
-    """Split documents into train and eval sets.
-
-    Uses deterministic shuffling with fixed seed for reproducibility.
-    First document always goes to eval to guarantee non-empty eval.
-
-    Args:
-        documents: List of document texts.
-        provenance: Provenance record to update.
-        eval_fraction: Fraction of documents for eval (0-0.5).
-        seed: Random seed for shuffling.
-
-    Returns:
-        Tuple of (train_docs, eval_docs, updated provenance).
-    """
+    """Split documents into train and eval sets."""
     import random
 
     if not 0 <= eval_fraction <= 0.5:
         raise ValueError("eval_fraction must be in [0, 0.5]")
 
-    # Deterministic shuffle
     rng = random.Random(seed)
     shuffled = documents.copy()
     rng.shuffle(shuffled)
 
-    # Stride-based split (like data.py's _val_stride)
     if eval_fraction == 0:
         train_docs = shuffled
         eval_docs = []

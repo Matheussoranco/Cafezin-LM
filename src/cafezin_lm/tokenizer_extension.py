@@ -36,21 +36,7 @@ def mine_candidate_tokens(
     min_frequency: int = 10,
     max_candidates: int = 1000,
 ) -> list[tuple[str, int]]:
-    """Mine candidate tokens from a corpus that would improve tokenization.
-
-    This uses the tokenizer's BPE model to find frequent character/byte sequences
-    that are currently split into multiple tokens. Candidates are ranked by
-    estimated tokenization gain (frequency * (num_subtokens - 1)).
-
-    Args:
-        tokenizer: The base tokenizer to analyze.
-        corpus_texts: List of text documents to mine from.
-        min_frequency: Minimum frequency for a candidate to be considered.
-        max_candidates: Maximum number of candidates to return.
-
-    Returns:
-        List of (candidate_string, estimated_gain) tuples, sorted by gain descending.
-    """
+    """Mine candidate tokens from a corpus that would improve tokenization."""
     # Get the underlying HF tokenizer to access BPE internals
     hf_tok = tokenizer._tokenizer
     vocab = hf_tok.get_vocab(with_added_tokens=True)
@@ -91,7 +77,6 @@ def mine_candidate_tokens(
                 gain = freq * 2  # Merging 3 tokens into 1 saves 2 tokens per occurrence
                 candidates.append((merged, gain))
 
-    # Sort by gain descending and deduplicate
     seen = set()
     unique_candidates = []
     for cand, gain in sorted(candidates, key=lambda x: -x[1]):
@@ -105,11 +90,7 @@ def mine_candidate_tokens(
 
 
 def measure_tokenization_stats(tokenizer: Tokenizer, texts: list[str]) -> dict[str, float]:
-    """Measure tokenization statistics on a list of texts.
-
-    Returns:
-        Dict with: total_chars, total_tokens, chars_per_token, tokens_per_char
-    """
+    """Measure tokenization statistics on a list of texts."""
     total_chars = 0
     total_tokens = 0
     for text in texts:
@@ -129,16 +110,7 @@ def compute_tokenization_gain(
     extended_tokenizer: Tokenizer,
     heldout_texts: list[str],
 ) -> dict[str, float]:
-    """Compute tokenization gains and regressions on held-out texts.
-
-    Args:
-        original_tokenizer: The original (unextended) tokenizer.
-        extended_tokenizer: The tokenizer with added tokens.
-        heldout_texts: Evaluation texts (should not overlap with mining corpus).
-
-    Returns:
-        Dict with gain metrics.
-    """
+    """Compute tokenization gains and regressions on held-out texts."""
     orig_stats = measure_tokenization_stats(original_tokenizer, heldout_texts)
     ext_stats = measure_tokenization_stats(extended_tokenizer, heldout_texts)
 
@@ -160,21 +132,11 @@ def extend_tokenizer(
     new_tokens: list[str],
     output_path: str | Path,
 ) -> Tokenizer:
-    """Extend a tokenizer with new tokens, preserving all existing IDs.
-
-    Args:
-        tokenizer: The base tokenizer to extend.
-        new_tokens: List of new token strings to add. Must not exist in vocab.
-        output_path: Path to save the extended tokenizer.json.
-
-    Returns:
-        A new Tokenizer instance wrapping the extended tokenizer.
-    """
+    """Extend a tokenizer with new tokens, preserving all existing IDs."""
 
     hf_tok = tokenizer._tokenizer
     vocab = hf_tok.get_vocab(with_added_tokens=True)
 
-    # Verify no collisions
     for token in new_tokens:
         if token in vocab:
             raise ValueError(f"Token {token!r} already exists in vocabulary")
@@ -185,25 +147,15 @@ def extend_tokenizer(
     if num_added != len(new_tokens):
         raise RuntimeError(f"Expected to add {len(new_tokens)} tokens, added {num_added}")
 
-    # Save the extended tokenizer
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     hf_tok.save(str(output_path))
 
-    # Return a new Tokenizer wrapper
     return Tokenizer(output_path, eos_token_id=tokenizer.eos_token_id)
 
 
 def decompose_token(tokenizer: Tokenizer, token: str) -> list[int]:
-    """Decompose a token string into its subtoken IDs under the original tokenizer.
-
-    Args:
-        tokenizer: The original (unextended) tokenizer.
-        token: The token string to decompose.
-
-    Returns:
-        List of token IDs that the original tokenizer produces for this string.
-    """
+    """Decompose a token string into its subtoken IDs under the original tokenizer."""
     ids = tokenizer.encode(token, eos=False)
     # Filter out any IDs that exceed the tokenizer's vocab size
     # This can happen with HF tokenizers that have byte fallback or special tokens
@@ -216,26 +168,13 @@ def mean_decomposition_init(
     tokenizer: Tokenizer,
     new_tokens: list[str],
 ) -> torch.Tensor:
-    """Initialize new embedding rows from mean decomposition under original tokenizer.
-
-    For each new token, encode it with the original tokenizer to get a sequence
-    of subtoken IDs, then average the corresponding embedding rows.
-
-    Args:
-        original_embeddings: The original embedding matrix (vocab_size, hidden_size).
-        tokenizer: The original tokenizer (before extension).
-        new_tokens: List of new token strings that were added.
-
-    Returns:
-        Tensor of shape (len(new_tokens), hidden_size) with initialized rows.
-    """
+    """Initialize new embedding rows from mean decomposition under original tokenizer."""
     hidden_size = original_embeddings.shape[1]
     new_rows = torch.zeros(len(new_tokens), hidden_size, dtype=original_embeddings.dtype)
 
     for i, token in enumerate(new_tokens):
         subtoken_ids = decompose_token(tokenizer, token)
         if subtoken_ids:
-            # Mean of subtoken embeddings
             new_rows[i] = original_embeddings[subtoken_ids].mean(dim=0)
         else:
             # Fallback: global mean of all embeddings
@@ -251,22 +190,7 @@ def grow_embeddings(
     new_tokens: list[str],
     embedding_attr: str = "model.language_model.embed_tokens",
 ) -> torch.nn.Module:
-    """Grow the model's token embedding table for new tokens.
-
-    Preserves existing embedding rows, initializes new rows from mean decomposition
-    under the original tokenizer, and preserves the tied output projection (lm_head).
-
-    Args:
-        model: The model to modify in-place.
-        original_tokenizer: The tokenizer before extension.
-        extended_tokenizer: The tokenizer after extension.
-        new_tokens: List of new token strings that were added.
-        embedding_attr: Dot-path to the embedding module in the model.
-
-    Returns:
-        The modified model (same object).
-    """
-    # Navigate to the embedding module
+    """Grow the model's token embedding table for new tokens."""
     embed_module = model
     for part in embedding_attr.split("."):
         embed_module = getattr(embed_module, part)
@@ -278,7 +202,6 @@ def grow_embeddings(
     old_vocab_size = embed_module.weight.shape[0]
     new_vocab_size = extended_tokenizer.vocab_size
 
-    # Verify consistency with tokenizer
     if original_tokenizer.vocab_size != old_vocab_size:
         raise ValueError(
             f"Tokenizer vocab size ({original_tokenizer.vocab_size}) "
@@ -294,18 +217,14 @@ def grow_embeddings(
     # Check if lm_head is tied to embed_tokens BEFORE we replace the weight
     lm_head_tied = hasattr(model, "lm_head") and model.lm_head.weight is embed_module.weight
 
-    # Create new embedding matrix
     new_weight = torch.empty(new_vocab_size, hidden_size, device=device, dtype=dtype)
 
-    # Copy existing rows
     with torch.no_grad():
         new_weight[:old_vocab_size] = embed_module.weight.data
 
-        # Initialize new rows from mean decomposition
         new_rows = mean_decomposition_init(embed_module.weight.data, original_tokenizer, new_tokens)
         new_weight[old_vocab_size:] = new_rows.to(device=device, dtype=dtype)
 
-    # Replace the embedding weight
     embed_module.weight = torch.nn.Parameter(new_weight)
 
     # Update the tied lm_head if it shares the same weight
@@ -323,7 +242,6 @@ def grow_embeddings(
         lm_head.weight = torch.nn.Parameter(new_lm_weight)
         lm_head.out_features = new_vocab_size
 
-    # Update config vocab_size
     if hasattr(model, "cfg"):
         model.cfg.text.vocab_size = new_vocab_size
 
@@ -341,27 +259,15 @@ def export_extended_checkpoint(
 
     This saves the model weights and tokenizer together so they can be reloaded
     as a coherent unit.
-
-    Args:
-        model: The model with grown embeddings.
-        extended_tokenizer: The extended tokenizer.
-        output_dir: Directory to write the checkpoint.
-        config: Model config (uses model.cfg if not provided).
-        dtype_override: Optional dtype override for export.
-
-    Returns:
-        Export manifest dictionary.
     """
     from .checkpoint import save_hf_checkpoint
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Save tokenizer as part of checkpoint assets
     tokenizer_bytes = extended_tokenizer.path.read_bytes()
     assets = {"tokenizer.json": tokenizer_bytes}
 
-    # Use the model's config if not provided
     if config is None and hasattr(model, "cfg"):
         config = model.cfg
 
@@ -382,37 +288,23 @@ def load_extended_checkpoint(
     config: TextConfig | None = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.nn.Module, Tokenizer]:
-    """Load a checkpoint with its matched extended tokenizer.
-
-    Args:
-        checkpoint_dir: Directory containing the exported checkpoint.
-        model_class: The model class to instantiate (e.g., CafezinLM).
-        config: Optional config override (loads from checkpoint if not provided).
-        device: Device to load the model on.
-
-    Returns:
-        Tuple of (model, tokenizer).
-    """
+    """Load a checkpoint with its matched extended tokenizer."""
     from .checkpoint import import_config, load_hf_checkpoint
     from .tokenizer import Tokenizer
 
     checkpoint_dir = Path(checkpoint_dir)
 
-    # Load config
     if config is None:
         config = import_config(checkpoint_dir)
 
-    # Load tokenizer
     tokenizer_path = checkpoint_dir / "tokenizer.json"
     if not tokenizer_path.exists():
         raise FileNotFoundError(f"tokenizer.json not found in {checkpoint_dir}")
     tokenizer = Tokenizer(tokenizer_path)
 
-    # Build model with extended vocab size
     model = model_class(config)
     model.to(device)
 
-    # Load weights
     load_hf_checkpoint(model, checkpoint_dir, assign=True)
 
     return model, tokenizer
@@ -426,27 +318,7 @@ def verify_round_trip(
     test_texts: list[str],
     tolerance: float = 1e-5,
 ) -> dict[str, bool]:
-    """Verify encode/decode and embedding-growth round trip.
-
-    Checks:
-    1. Extended tokenizer encodes/decodes original tokens identically
-    2. New tokens encode to their new IDs and decode back
-    3. Original embedding rows are preserved exactly
-    4. New embedding rows match mean decomposition initialization
-    5. Tied lm_head is preserved
-    6. Forward pass on original vocabulary texts matches (within tolerance)
-
-    Args:
-        original_tokenizer: The tokenizer before extension.
-        extended_tokenizer: The tokenizer after extension.
-        original_model: The model before extension (for comparison).
-        extended_model: The model after extension.
-        test_texts: Texts to test forward pass consistency.
-        tolerance: Numerical tolerance for forward pass comparison.
-
-    Returns:
-        Dict of check names to pass/fail booleans.
-    """
+    """Verify encode/decode and embedding-growth round trip."""
     results = {}
 
     # 1. Original token IDs preserved
@@ -464,7 +336,6 @@ def verify_round_trip(
         if orig_ids != ext_ids:
             encode_decode_ok = False
             break
-        # Decode should match
         if extended_tokenizer.decode(ext_ids) != original_tokenizer.decode(orig_ids):
             encode_decode_ok = False
             break

@@ -34,7 +34,6 @@ def get_git_info() -> dict[str, str]:
 
 
 def get_package_versions(packages: list[str]) -> dict[str, str]:
-    """Get installed package versions."""
     versions = {}
     for pkg in packages:
         try:
@@ -57,7 +56,6 @@ def get_task_metadata(task_names: list[str], include_path: str | None = None) ->
     """Get metadata for each task (splits, dataset versions, etc.)."""
     metadata = {}
 
-    # Use lm_eval to get task info
     for task in task_names:
         try:
             cmd = ["lm_eval", "--tasks", task, "--show_task_metadata"]
@@ -66,7 +64,6 @@ def get_task_metadata(task_names: list[str], include_path: str | None = None) ->
 
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
             if result.returncode == 0:
-                # Parse the metadata output
                 metadata[task] = {"raw_output": result.stdout}
             else:
                 metadata[task] = {"error": result.stderr}
@@ -106,7 +103,6 @@ def main() -> int:
 
     args = parser.parse_args()
 
-    # Determine tasks
     if args.tasks:
         tasks = [t.strip() for t in args.tasks.split(",")]
     else:
@@ -147,13 +143,11 @@ def main() -> int:
     if args.model_path:
         metadata["model_path"] = args.model_path
 
-    # Get task metadata
     print("Fetching task metadata...")
     task_metadata = get_task_metadata(tasks, args.include_path)
     for task, meta in task_metadata.items():
         metadata["tasks"][task] = meta
 
-    # Get contamination info
     print("Fetching contamination info...")
     contamination = get_contamination_info(tasks, args.include_path)
     for task, contam in contamination.items():
@@ -162,7 +156,6 @@ def main() -> int:
         else:
             metadata["tasks"][task] = {"contamination": contam}
 
-    # Save metadata
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w") as f:
