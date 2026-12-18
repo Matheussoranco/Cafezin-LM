@@ -1,4 +1,3 @@
-"""Data curation for Portuguese pretraining corpus."""
 
 from .corpus_assembler import (
     CorpusProvenance,

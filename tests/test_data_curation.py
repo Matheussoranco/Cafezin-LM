@@ -1,4 +1,3 @@
-"""Tests for Portuguese data curation pipeline."""
 
 import tempfile
 from pathlib import Path
@@ -74,7 +73,6 @@ def test_corpus_provenance_serialization(tmp_path: Path):
     assert loaded.sources[0].name == "src1"
     assert len(loaded.filtering_steps) == 1
     assert loaded.filtering_steps[0]["step"] == "test_step"
-    # Note includes timestamp prefix
     assert len(loaded.notes) == 1
     assert loaded.notes[0].endswith("Test note")
 
@@ -110,15 +108,13 @@ def test_curriculum_schedule():
 def test_compute_curriculum_mix():
     from scripts.data_curation.curriculum import compute_curriculum_mix
 
-    # 50/50 target with equal available tokens
     pt, multi = compute_curriculum_mix(1000, 1000, 0.5)
     assert pt == 1000
     assert multi == 1000
 
-    # 90/10 target
     pt, multi = compute_curriculum_mix(1000, 1000, 0.9)
     assert pt == 1000
-    assert multi == pytest.approx(111, rel=0.05)  # 1000 * 0.1 / 0.9
+    assert multi == pytest.approx(111, rel=0.05)
 
     pt, multi = compute_curriculum_mix(1000, 50, 0.5)
     assert multi == 50
@@ -164,18 +160,18 @@ def test_split_train_eval():
     train, eval_docs, prov = split_train_eval(documents, prov, eval_fraction=0.1, seed=42)
 
     assert len(train) + len(eval_docs) == 100
-    assert len(eval_docs) >= 1  # At least first doc
+    assert len(eval_docs) >= 1
     assert prov.eval_split_config is not None
     assert prov.eval_split_config["eval_fraction"] == 0.1
 
 
 def test_filter_and_deduplicate():
     documents = [
-        "a" * 50,  # Too short (min=100)
+        "a" * 50,
         "b" * 200,
-        "c" * 200,  # Duplicate of b after content (different content)
-        "b" * 200,  # Exact duplicate
-        "d" * 500000,  # Too long (max=100000)
+        "c" * 200,
+        "b" * 200,
+        "d" * 500000,
     ]
     prov = CorpusProvenance(corpus_name="test")
 
@@ -183,8 +179,6 @@ def test_filter_and_deduplicate():
         iter(documents), prov, min_doc_chars=100, max_doc_chars=100000
     )
 
-    # Should keep: "b" * 200, "c" * 200 (dedup keeps first), but "b" * 200 is duplicate
-    # So: "b" * 200, "c" * 200 = 2 docs
     assert len(filtered) == 2
     assert prov.deduplication_method == "exact"
 
@@ -197,7 +191,7 @@ def test_extend_tokenizer_with_portuguese_corpus():
             "Os brasileiros gostam de café coado",
             "São Paulo é a maior cidade do Brasil",
             "O português do Brasil tem sotaque único",
-        ] * 10  # Repeat to get frequency
+        ] * 10
 
         candidates = mine_candidate_tokens(tok, pt_corpus, min_frequency=5, max_candidates=20)
         assert len(candidates) > 0

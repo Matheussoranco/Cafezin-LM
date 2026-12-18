@@ -1,23 +1,4 @@
 #!/usr/bin/env python
-"""Upload Cafezin LM release to Hugging Face Hub.
-
-This script:
-1. Validates an exported checkpoint directory (safetensors, configs, tokenizer assets)
-2. Generates/validates a complete model card
-3. Confirms provenance, redistribution terms, and required notices
-4. Reloads the bundle in a clean environment and smoke-tests generation
-5. Uploads to HF Hub via huggingface_hub (explicit, not CI)
-6. Records the repository and revision
-
-Usage:
-    python scripts/upload_release.py \
-        --checkpoint-dir /path/to/exported/checkpoint \
-        --model-card /path/to/MODEL_CARD.md \
-        --repo-id cafezin-lm/cafezin-lm-br \
-        --token $HF_TOKEN \
-        [--revision main] \
-        [--dry-run]
-"""
 
 from __future__ import annotations
 
@@ -33,7 +14,6 @@ from typing import Any
 
 import torch
 
-# Ensure src is on path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from cafezin_lm.checkpoint import (
@@ -61,7 +41,6 @@ REQUIRED_NOTICES = ("LICENSE", "NOTICE")
 
 
 def validate_checkpoint_dir(checkpoint_dir: Path) -> dict[str, Any]:
-    """Validate that the checkpoint directory has all required files."""
     missing = []
     for f in REQUIRED_FILES:
         if not (checkpoint_dir / f).exists():
@@ -106,7 +85,6 @@ def validate_checkpoint_dir(checkpoint_dir: Path) -> dict[str, Any]:
 
 
 def validate_model_card(model_card_path: Path) -> str:
-    """Validate that model card exists and has required sections."""
     if not model_card_path.exists():
         raise FileNotFoundError(f"Model card not found: {model_card_path}")
 
@@ -127,7 +105,6 @@ def validate_model_card(model_card_path: Path) -> str:
     if missing:
         raise ValueError(f"Model card missing required sections: {missing}")
 
-    # Check for license and notice references
     if "Apache-2.0" not in content:
         raise ValueError("Model card must reference Apache-2.0 license")
     if "NOTICE" not in content:
@@ -138,7 +115,6 @@ def validate_model_card(model_card_path: Path) -> str:
 
 
 def validate_notices(project_root: Path) -> dict[str, str]:
-    """Validate LICENSE and NOTICE files exist and return their content."""
     notices = {}
     for notice in REQUIRED_NOTICES:
         path = project_root / notice
@@ -154,7 +130,6 @@ def confirm_provenance_and_terms(
     model_card_content: str,
     notices: dict[str, str],
 ) -> bool:
-    """Interactive confirmation of provenance, redistribution terms, and notices."""
     print("\n" + "=" * 70)
     print("PROVENANCE AND REDISTRIBUTION CONFIRMATION")
     print("=" * 70)
@@ -200,13 +175,11 @@ def smoke_test_reload(
     prompt: str = "Olá, mundo!",
     max_new: int = 32,
 ) -> str:
-    """Reload the checkpoint in a clean environment and test generation."""
     print("\n" + "=" * 70)
     print("SMOKE TEST: Clean reload and generation")
     print("=" * 70)
 
     with tempfile.TemporaryDirectory(prefix="cafezin-smoke-") as tmp:
-        # Copy the entire checkpoint to a clean temp directory
         clean_dir = Path(tmp) / "clean_checkpoint"
         shutil.copytree(checkpoint_dir, clean_dir)
 
@@ -262,7 +235,6 @@ def upload_to_hf(
     token: str | None,
     dry_run: bool = False,
 ) -> str:
-    """Upload the release to Hugging Face Hub."""
     print("\n" + "=" * 70)
     print(f"UPLOAD TO HF HUB: {repo_id} @ {revision}")
     print("=" * 70)
@@ -309,7 +281,6 @@ def upload_to_hf(
         commit_message=f"Release Cafezin LM BR model",
     )
 
-    # Upload model card and notices separately (they're not in the checkpoint dir)
     api.upload_file(
         path_or_fileobj=model_card_content.encode("utf-8"),
         path_in_repo="README.md",
@@ -338,7 +309,6 @@ def upload_to_hf(
 
 
 def verify_upload(repo_id: str, revision: str, token: str | None) -> dict[str, Any]:
-    """Verify the uploaded files are accessible."""
     print("\n" + "=" * 70)
     print(f"VERIFYING UPLOAD: {repo_id} @ {revision}")
     print("=" * 70)
@@ -356,7 +326,6 @@ def verify_upload(repo_id: str, revision: str, token: str | None) -> dict[str, A
     for f in sorted(files):
         print(f"    - {f}")
 
-    # Check required files
     required_in_repo = {
         "config.json",
         "generation_config.json",
@@ -464,28 +433,22 @@ def main() -> int:
     print(f"Dry run: {args.dry_run}")
 
     try:
-        # Step 1: Validate checkpoint
         checkpoint_info = validate_checkpoint_dir(checkpoint_dir)
 
-        # Step 2: Validate model card
         model_card_content = validate_model_card(model_card_path)
 
-        # Step 3: Validate notices
         notices = validate_notices(project_root)
 
-        # Step 4: Confirm provenance and terms
         if not confirm_provenance_and_terms(checkpoint_info, model_card_content, notices):
             print("Upload cancelled.")
             return 1
 
-        # Step 5: Smoke test reload
         smoke_test_reload(
             checkpoint_dir,
             prompt=args.smoke_test_prompt,
             max_new=args.smoke_test_max_new,
         )
 
-        # Step 6: Upload to HF Hub
         revision_hash = upload_to_hf(
             checkpoint_dir=checkpoint_dir,
             model_card_content=model_card_content,
@@ -496,7 +459,6 @@ def main() -> int:
             dry_run=args.dry_run,
         )
 
-        # Step 7: Verify upload
         if not args.dry_run:
             verify_upload(args.repo_id, revision_hash, token)
 
@@ -512,7 +474,7 @@ def main() -> int:
             "revision": revision_hash,
             "checkpoint_dir": str(checkpoint_dir),
             "model_card": str(model_card_path),
-            "uploaded_files": len(list(checkpoint_dir.rglob("*"))) + len(notices) + 1,  # +1 for README
+            "uploaded_files": len(list(checkpoint_dir.rglob("*"))) + len(notices) + 1,
         }
 
         record_path = project_root / "release_record.json"

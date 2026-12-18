@@ -1,4 +1,3 @@
-"""Tests for tokenizer extension infrastructure."""
 
 import tempfile
 from pathlib import Path
@@ -59,7 +58,6 @@ def test_mine_candidate_tokens():
         tok = HFTokenizer(BPE(unk_token="[UNK]"))
         tok.pre_tokenizer = Whitespace()
         trainer = BpeTrainer(vocab_size=500, special_tokens=["[UNK]", "[EOS]"])
-        # Train on data where "hello" and "world" appear frequently together
         corpus = ["hello world " * 50, "hello there " * 30, "world peace " * 20]
         tok.train_from_iterator(corpus, trainer=trainer)
 
@@ -135,7 +133,6 @@ def test_compute_tokenization_gain():
         assert "extended_tokens" in gain
         assert "token_reduction" in gain
         assert "pct_reduction" in gain
-        # Should have some reduction since "helloworld" merges two tokens
         assert gain["token_reduction"] >= 0
 
 
@@ -166,7 +163,6 @@ def test_mean_decomposition_init():
         new_rows = mean_decomposition_init(embeddings, cafezin_tok, new_tokens)
 
         assert new_rows.shape == (2, hidden_size)
-        # Each new row should be the mean of its decomposition
         for i, token in enumerate(new_tokens):
             subtoken_ids = cafezin_tok.encode(token, eos=False)
             expected = embeddings[subtoken_ids].mean(dim=0)
@@ -183,7 +179,6 @@ def test_grow_embeddings_preserves_original():
         tok = HFTokenizer(BPE(unk_token="[UNK]"))
         tok.pre_tokenizer = Whitespace()
         trainer = BpeTrainer(vocab_size=256, special_tokens=["[UNK]", "[EOS]"])
-        # Use training data that won't produce the new tokens we'll add
         tok.train_from_iterator(["hello world foo", "hello there bar"], trainer=trainer)
 
         tok_path = f"{tmp}/tok.json"
@@ -195,7 +190,6 @@ def test_grow_embeddings_preserves_original():
         cfg = tiny_config(vocab_size=vocab_size)
         model = build_model(cfg, seed=42)
 
-        # Extend tokenizer with tokens that won't be in base vocab
         new_tokens = ["helloworldfoobar", "hellotherefoobar"]
         extended_tok = extend_tokenizer(base_tok, new_tokens, f"{tmp}/extended.json")
 
@@ -224,7 +218,6 @@ def test_verify_round_trip():
         tok = HFTokenizer(BPE(unk_token="[UNK]"))
         tok.pre_tokenizer = Whitespace()
         trainer = BpeTrainer(vocab_size=256, special_tokens=["[UNK]", "[EOS]"])
-        # Use training data that won't produce the new tokens we'll add
         tok.train_from_iterator(
             ["hello world foo", "hello there bar", "world peace baz"], trainer=trainer
         )
@@ -238,11 +231,9 @@ def test_verify_round_trip():
         original_model = build_model(tiny_config(vocab_size=vocab_size), seed=42)
         original_model.eval()
 
-        # Extend tokenizer with tokens that won't be in base vocab
         new_tokens = ["helloworldfoobar"]
         extended_tok = extend_tokenizer(base_tok, new_tokens, f"{tmp}/extended.json")
 
-        # Create extended model with BASE vocab (will grow it)
         extended_model = build_model(tiny_config(vocab_size=vocab_size), seed=42)
         extended_model.eval()
 
@@ -277,7 +268,6 @@ def test_export_extended_checkpoint():
         tok = HFTokenizer(BPE(unk_token="[UNK]"))
         tok.pre_tokenizer = Whitespace()
         trainer = BpeTrainer(vocab_size=256, special_tokens=["[UNK]", "[EOS]"])
-        # Use training data that won't produce the new tokens we'll add
         tok.train_from_iterator(["hello world foo", "hello there bar"], trainer=trainer)
 
         tok_path = f"{tmp}/tok.json"

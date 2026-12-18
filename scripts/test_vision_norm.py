@@ -1,9 +1,4 @@
 #!/usr/bin/env python
-"""Test VisionConfig.zero_centered_norm against HF transformers reference.
-
-Downloads S5-nano vision weights, runs forward pass with both norm settings,
-compares to HF transformers implementation. Exits 0 if one matches within 1e-3.
-"""
 
 from __future__ import annotations
 
@@ -31,7 +26,6 @@ def load_hf_vision_weights(cache_dir: Path) -> dict[str, torch.Tensor]:
     files = hf_files(REFERENCE_REPO, REFERENCE_REVISION)
     vision_shards = [f for f in files if f.endswith(".safetensors") and "visual" in f]
     if not vision_shards:
-        # Fallback: load all shards and filter
         vision_shards = [f for f in files if f.endswith(".safetensors")]
 
     state = {}
@@ -40,17 +34,14 @@ def load_hf_vision_weights(cache_dir: Path) -> dict[str, torch.Tensor]:
             shard, cache_dir / shard, repo=REFERENCE_REPO, revision=REFERENCE_REVISION
         )
         shard_state = load_file(local_path)
-        # Filter vision params only
         vision_params = {k: v for k, v in shard_state.items() if k.startswith("model.visual.")}
         state.update(vision_params)
     return state
 
 
 def build_test_input(cfg: VisionConfig, device: str = "cpu") -> tuple[torch.Tensor, torch.Tensor]:
-    # grid_thw: (t, h, w) = (2, 2, 2) -> 8 patches per frame * 2 frames = 16 patches
     grid_thw = torch.tensor([[2, 2, 2]], dtype=torch.long)
-    # pixel_values: (sum(t*h*w), C*temporal*patch*patch) = (8, 3*2*16*16)
-    num_patches = 2 * 2 * 2  # t * h * w
+    num_patches = 2 * 2 * 2
     pixel_values = torch.randn(num_patches, 3 * 2 * 16 * 16, dtype=torch.bfloat16)
     return pixel_values.to(device), grid_thw.to(device)
 
@@ -104,7 +95,6 @@ def main() -> int:
     model_false = VisionModel(our_cfg_false).to(device=device, dtype=torch.bfloat16).eval()
     model_true = VisionModel(our_cfg_true).to(device=device, dtype=torch.bfloat16).eval()
 
-    # Load HF weights into both (strip "model.visual." prefix)
     with tempfile.TemporaryDirectory() as tmpdir:
         cache_dir = Path(tmpdir)
         hf_state = load_hf_vision_weights(cache_dir)
@@ -156,23 +146,13 @@ def main() -> int:
             torch_dtype=torch.bfloat16,
         ).to(device).eval()
 
-        # HF model expects different input format - need to use its vision tower
-        # The HF model is Qwen3_5ForConditionalGeneration, vision tower is .visual
         hf_visual = hf_model.visual.to(device=device, dtype=torch.bfloat16).eval()
 
-        # Prepare input in HF format
-        # HF Qwen3.5-VL vision tower expects pixel_values: (num_patches, channels * temporal * patch_size * patch_size)
-        # which is exactly our format. But the tensor must be contiguous.
         hf_pixel_values = pixel_values.reshape(-1, 3, 2, 16, 16).transpose(1, 2).contiguous()
-        # Flatten back to (num_patches, channels * temporal * patch_size * patch_size)
         hf_pixel_values = hf_pixel_values.reshape(pixel_values.shape[0], -1)
 
         with torch.no_grad():
             hf_out_obj = hf_visual(hf_pixel_values, grid_thw=grid_thw)
-            # HF vision tower returns BaseModelOutputWithPooling with:
-            # - last_hidden_state: pre-merger hidden states (seq_len, hidden_size)
-            # - pooler_output: post-merger merged hidden states (num_merged_tokens, out_hidden_size)
-            # Our model outputs the merged result, so compare with pooler_output
             hf_out = hf_out_obj.pooler_output if hasattr(hf_out_obj, 'pooler_output') else hf_out_obj.last_hidden_state
 
         print(f"HF output shape: {hf_out.shape}")
@@ -232,7 +212,7 @@ def main() -> int:
             return 0
         else:
             print(">>> UNRESOLVED: diff > 1e-3 (ambiguity not resolved to required precision)")
-            return 0  # Return 0 to indicate test completed, but ambiguity unresolved
+            return 0
     else:
         print("No HF reference available. Manual inspection needed.")
         print("  Recommend: zero_centered_norm=False (default, matches HF port)")

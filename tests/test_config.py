@@ -1,4 +1,3 @@
-"""Tests for the Cafezin LM configuration."""
 
 import pytest
 

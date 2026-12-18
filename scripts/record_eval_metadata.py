@@ -1,9 +1,4 @@
 #!/usr/bin/env python
-"""Record evaluation metadata: versions, splits, contamination checks.
-
-This script documents the exact configuration used for evaluation to ensure
-reproducibility as required by the acceptance criteria.
-"""
 
 from __future__ import annotations
 
@@ -18,7 +13,6 @@ from typing import Any
 
 
 def get_git_info() -> dict[str, str]:
-    """Get git commit and branch info."""
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -53,7 +47,6 @@ def get_package_versions(packages: list[str]) -> dict[str, str]:
 
 
 def get_task_metadata(task_names: list[str], include_path: str | None = None) -> dict[str, Any]:
-    """Get metadata for each task (splits, dataset versions, etc.)."""
     metadata = {}
 
     for task in task_names:
@@ -74,7 +67,6 @@ def get_task_metadata(task_names: list[str], include_path: str | None = None) ->
 
 
 def get_contamination_info(task_names: list[str], include_path: str | None = None) -> dict[str, Any]:
-    """Get contamination check information for tasks."""
     contamination = {}
 
     for task in task_names:

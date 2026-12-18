@@ -1,10 +1,3 @@
-"""Continued pretraining pipeline for Cafezin LM.
-
-Implements MS-001: Load S5-nano weights, grow embeddings for new tokens,
-initialize fresh Adam with peak LR 3e-4 and 2k warmup, train on single 48GB GPU
-with seq_len=2048 baseline / 4096 stretch, grad_accum=32, gradient checkpointing,
-MTP weight=0.3. Checkpoints compatible with existing export command.
-"""
 
 from __future__ import annotations
 
@@ -50,20 +43,17 @@ if TYPE_CHECKING:
 
 @dataclass
 class ContinuedPretrainConfig:
-    """Configuration for continued pretraining from S5-nano."""
 
-    # Source checkpoint (S5-nano)
     source_repo: str = REFERENCE_REPO
     source_revision: str = REFERENCE_REVISION
     source_cache_dir: str | None = None
 
-    tokenizer_path: str | None = None  # Path to extended tokenizer.json
+    tokenizer_path: str | None = None
     data_dir: str = "data"
 
-    # Training hyperparameters (MS-001 spec)
     out_dir: str = "out-continued"
     seed: int = 42
-    seq_len: int = 2048  # baseline; 4096 stretch
+    seq_len: int = 2048
     batch_size: int = 1
     grad_accum: int = 32
     steps: int = 100_000
@@ -104,7 +94,6 @@ class ContinuedPretrainConfig:
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
     def to_train_config(self) -> TrainConfig:
-        """Convert to standard TrainConfig for the training loop."""
         return TrainConfig(
             out_dir=self.out_dir,
             data_dir=self.data_dir,
@@ -141,7 +130,6 @@ def download_s5nano_checkpoint(
     repo: str = REFERENCE_REPO,
     revision: str = REFERENCE_REVISION,
 ) -> Path:
-    """Download the S5-nano checkpoint to local cache."""
     cache = Path(cache_dir) if cache_dir else Path.home() / ".cache" / "cafezin-lm" / "s5nano"
     cache.mkdir(parents=True, exist_ok=True)
 
@@ -172,7 +160,6 @@ def load_s5nano_into_base(
     extended_tokenizer: Tokenizer | None = None,
     device: str = "cpu",
 ) -> tuple[CafezinLM, ModelConfig]:
-    """Load S5-nano weights into base preset, optionally growing embeddings."""
     checkpoint_dir = Path(checkpoint_dir)
 
     from .checkpoint import import_config
@@ -196,7 +183,6 @@ def load_s5nano_into_base(
         if original_tokenizer_path.exists():
             original_tokenizer = Tokenizer(original_tokenizer_path)
         else:
-            # Fallback: download from hub
             original_tokenizer = Tokenizer.from_hub()
 
         orig_vocab = original_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
@@ -217,16 +203,6 @@ def continued_pretrain(
     cfg: ContinuedPretrainConfig | None = None,
     model_cfg: ModelConfig | None = None,
 ) -> Path:
-    """Run continued pretraining from S5-nano.
-
-    This is the main entry point for MS-001. It:
-    1. Downloads/loads S5-nano checkpoint
-    2. Loads extended tokenizer (if provided)
-    3. Grows embeddings for new tokens
-    4. Initializes fresh Adam optimizer with peak LR 3e-4, warmup 2k
-    5. Trains with seq_len=2048/4096, grad_accum=32, gradient checkpointing, MTP=0.3
-    6. Saves checkpoints compatible with export command
-    """
     cfg = cfg or ContinuedPretrainConfig()
     _set_seed(cfg.seed)
 
@@ -235,7 +211,6 @@ def continued_pretrain(
         print("CUDA not available, falling back to CPU")
         device = "cpu"
 
-    # Step 1: Get S5-nano checkpoint
     if cfg.source_cache_dir:
         s5nano_dir = Path(cfg.source_cache_dir)
     else:
@@ -247,13 +222,11 @@ def continued_pretrain(
         )
     print(f"Using S5-nano from: {s5nano_dir}")
 
-    # Step 2: Load extended tokenizer if provided
     extended_tokenizer = None
     if cfg.tokenizer_path:
         extended_tokenizer = Tokenizer(cfg.tokenizer_path)
         print(f"Loaded extended tokenizer: vocab_size={extended_tokenizer.vocab_size}")
 
-    # Step 3: Load S5-nano into base preset, grow embeddings
     model, loaded_model_cfg = load_s5nano_into_base(
         s5nano_dir,
         extended_tokenizer=extended_tokenizer,
@@ -268,7 +241,6 @@ def continued_pretrain(
             f"extended tokenizer vocab size ({extended_tokenizer.vocab_size})"
         )
 
-    # Step 4: Prepare data
     meta = load_meta(cfg.data_dir)
     required_vocab = meta.get("max_token_id", meta["vocab_size"] - 1) + 1
     if required_vocab > model_cfg.text.vocab_size:
@@ -283,14 +255,12 @@ def continued_pretrain(
             raise ValueError("eval_batches must be positive when validation is enabled")
         val_data = TokenDataset(Path(cfg.data_dir) / "val.bin", dtype=meta["dtype"])
 
-    # Step 5: Setup model for training
     torch_dtype = _get_dtype(cfg.dtype)
     model = model.to(device=device, dtype=torch_dtype)
 
     if cfg.gradient_checkpointing:
         model.set_gradient_checkpointing(True)
 
-    # Fresh Adam optimizer (MS-001 requirement)
     optimizer = build_optimizer(model, cfg.to_train_config())
     scheduler = build_scheduler(optimizer, cfg.to_train_config())
 
@@ -328,7 +298,7 @@ def continued_pretrain(
         "model_config": model_cfg.to_dict(),
         "data_meta": meta,
         "start_step": state.step,
-        "peak_memory_gb": None,  # Will be filled during training
+        "peak_memory_gb": None,
         "throughput_tokens_per_sec": None,
     }
     out_dir = Path(cfg.out_dir)
@@ -425,7 +395,6 @@ def smoke_test_cpu(
     prompt: str = "Olá, mundo!",
     max_new: int = 32,
 ) -> str:
-    """Smoke test: clean reload and text generation on CPU fixture."""
     checkpoint_dir = Path(checkpoint_dir)
     tokenizer_path = Path(tokenizer_path)
 
@@ -464,7 +433,6 @@ def smoke_test_cpu(
 
 
 def continued_pretrain_from_config(config_path: str | Path) -> Path:
-    """Load config from JSON and run continued pretraining."""
     data = json.loads(Path(config_path).read_text(encoding="utf-8"))
     cfg = ContinuedPretrainConfig.from_dict(data.get("continued_pretrain", data))
     model_cfg = None

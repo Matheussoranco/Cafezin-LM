@@ -1,14 +1,3 @@
-"""Cafezin LM configuration: a hybrid linear/full-attention multimodal decoder.
-
-The model is a Qwen3.5-VL-class architecture — a 32-layer text decoder that
-interleaves *linear* attention (gated delta rule) with *full* attention every
-fourth layer, a learned-position vision tower, and a one-layer multi-token
-prediction (MTP) head.
-
-`from_hf_dict` / `to_hf_dict` use the reference configuration layout. The
-``base`` preset describes the pinned S5-nano architecture, and ``cafezin-lm verify``
-compares its tensor metadata with the published checkpoint.
-"""
 
 from __future__ import annotations
 
@@ -20,15 +9,11 @@ from pathlib import Path
 REFERENCE_REPO = "maritaca-ai/S5-nano"
 REFERENCE_REVISION = "fe3a3581c33cb22917770ef1987b7c6e30929425"
 
-# Special-token ids the reference config pins for multimodal plumbing.
 IMAGE_TOKEN_ID = 248056
 VIDEO_TOKEN_ID = 248057
 VISION_START_TOKEN_ID = 248053
 VISION_END_TOKEN_ID = 248054
 
-# Absent from the published vision_config; Hugging Face fills the RoPE base from
-# its default when `rope_parameters` is missing. Recorded explicitly so the
-# assumption is visible and overridable instead of buried.
 VISION_ROPE_THETA_FALLBACK = 10000.0
 
 
@@ -44,7 +29,6 @@ def _check_finite(cfg: object) -> None:
 
 @dataclass
 class TextConfig:
-    """Text decoder shape. Defaults are the reference model's text_config."""
 
     vocab_size: int = 248320
     hidden_size: int = 2560
@@ -93,7 +77,6 @@ class TextConfig:
         self.validate()
 
     def derive_layer_types(self) -> tuple[str, ...]:
-        """`linear_attention`, except every `full_attention_interval`-th layer."""
         return tuple(
             "full_attention" if (i + 1) % self.full_attention_interval == 0 else "linear_attention"
             for i in range(self.num_hidden_layers)
@@ -121,9 +104,6 @@ class TextConfig:
         rope_dim = self.rotary_dim
         if rope_dim % 2:
             raise ValueError(f"rotary dim {rope_dim} must be even")
-        # mRoPE writes section[d] *interleaved* slots for grids H and W: for grid
-        # `d` the slice is (d, section[d] * 3, 3), so its last index is
-        # d + 3 * (section[d] - 1) and must land inside the half-rotary table.
         if len(self.mrope_section) != 3:
             raise ValueError(f"mrope_section must have 3 entries, got {self.mrope_section}")
         half = rope_dim // 2
@@ -144,7 +124,6 @@ class TextConfig:
 
     @property
     def rotary_dim(self) -> int:
-        """Rotary width: a partial slice of `head_dim` (64 of 256 by default)."""
         return int(self.head_dim * self.partial_rotary_factor)
 
     @property
@@ -176,7 +155,6 @@ class TextConfig:
         return sum(1 for t in self.layer_types if t == "linear_attention")
 
     def to_hf_dict(self) -> dict:
-        """The exact ``text_config`` block of the reference model."""
         return {
             "attention_bias": self.attention_bias,
             "attention_dropout": self.attention_dropout,
@@ -264,15 +242,6 @@ class TextConfig:
 
 @dataclass
 class VisionConfig:
-    """Vision tower shape. Defaults are the reference model's vision_config.
-
-    ``zero_centered_norm`` records a real ambiguity. The published Hugging Face
-    port builds the vision blocks with plain ``nn.LayerNorm`` (scale used as
-    stored), but the published weights do not look like that: every
-    ``blocks.*.norm*`` tensor has the same signature as the checkpoint's *other*
-    norms, which that same port computes as ``(1 + weight)``. See
-    the reference configuration. Default ``False`` follows the reference port.
-    """
 
     zero_centered_norm: bool = False
     depth: int = 24
@@ -368,15 +337,12 @@ class VisionConfig:
         kwargs["deepstack_visual_indexes"] = tuple(d.get("deepstack_visual_indexes") or ())
         rope = d.get("rope_parameters") or {}
         kwargs["rope_theta"] = float(rope.get("rope_theta", VISION_ROPE_THETA_FALLBACK))
-        # An older checkpoint records model_type "qwen3_5" for the vision tower,
-        # which collides with the top-level type; normalise it.
         kwargs["model_type"] = "qwen3_5"
         return cls(**kwargs)
 
 
 @dataclass
 class ModelConfig:
-    """Top-level configuration: vision tower + text decoder + MTP head."""
 
     text: TextConfig = field(default_factory=TextConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
@@ -394,7 +360,6 @@ class ModelConfig:
 
     @property
     def lm_head_tied(self) -> bool:
-        """True when ``lm_head`` mirrors the token embedding and is not stored."""
         return bool(self.tie_word_embeddings or self.text.tie_word_embeddings)
 
     def to_hf_dict(self) -> dict:
@@ -425,7 +390,6 @@ class ModelConfig:
         )
 
     def to_dict(self) -> dict:
-        """Flat, JSON-safe view used inside training checkpoints."""
         return {
             "text": asdict(self.text),
             "vision": asdict(self.vision),
@@ -478,7 +442,6 @@ class ModelConfig:
 
 
 def base_config() -> ModelConfig:
-    """The full 4.66 B parameter configuration."""
     return ModelConfig()
 
 
@@ -489,12 +452,6 @@ def tiny_config(
     vocab_size: int = 256,
     vision_depth: int = 2,
 ) -> ModelConfig:
-    """A small same-shape model for tests and CPU smoke runs.
-
-    Every structural relationship of the full config is preserved (full
-    attention every 4th layer, a 2:1 linear value/key head ratio, spatial merge
-    2, one MTP layer) so the code paths exercised are the production ones.
-    """
     text = TextConfig(
         vocab_size=vocab_size,
         hidden_size=hidden_size,
@@ -510,8 +467,6 @@ def tiny_config(
         linear_num_value_heads=4,
         full_attention_interval=4,
         rope_theta=10000.0,
-        # rotary width 16, i.e. an 8-entry table: sections (3, 3, 2) fill it the
-        # same way the real (11, 11, 10) fills its 32 entries.
         partial_rotary_factor=0.5,
         mrope_section=(3, 3, 2),
         mtp_num_hidden_layers=1,
@@ -533,9 +488,7 @@ def tiny_config(
 
 
 PRESETS: dict[str, ModelConfig] = {
-    # 4.66 B parameters — the full model, needs a real GPU
     "base": base_config(),
-    # ~0.5 M parameters — CI, CPU smoke runs, shape tests
     "tiny": tiny_config(),
 }
 
@@ -543,7 +496,6 @@ PRESET_NAMES = tuple(PRESETS)
 
 
 def preset(name: str) -> ModelConfig:
-    """A fresh copy of a named preset (never the shared instance)."""
     if name not in PRESETS:
         raise KeyError(f"unknown preset {name!r}; choose from {sorted(PRESETS)}")
     return ModelConfig.from_dict(PRESETS[name].to_dict())

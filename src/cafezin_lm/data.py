@@ -1,13 +1,3 @@
-"""Corpus ingestion: text sources -> tokenized memmaps.
-
-The vocabulary is 248,320 tokens, so the token stream is stored as **uint32**
-rather than the uint16 a small model would use — a uint16 stream would wrap
-silently. ``dtype_for_vocab`` picks the width, and ``prepare`` refuses a dtype
-that cannot hold the vocabulary.
-
-Sources are local files, a Hugging Face dataset, or chat JSONL; all three feed
-the same deterministic train/validation split.
-"""
 
 from __future__ import annotations
 
@@ -20,7 +10,6 @@ import torch
 
 from .tokenizer import Tokenizer
 
-# numpy is optional — only needed for data preparation and TokenDataset
 try:
     import numpy as np
 except ImportError:  # pragma: no cover - optional dependency
@@ -61,7 +50,6 @@ def iter_texts(
     chat_jsonl: str | None = None,
     max_docs: int | None = None,
 ) -> Iterator[str]:
-    """Yield one document at a time from local files, a HF dataset, or chat JSONL."""
     count = 0
 
     def _limit_reached() -> bool:
@@ -89,7 +77,6 @@ def iter_texts(
                 if _limit_reached():
                     return
                 text = f.read_text(encoding="utf-8", errors="replace")
-                # split large files on blank lines into paragraph-ish documents
                 for doc in text.split("\n\n"):
                     doc = doc.strip()
                     if doc:
@@ -120,15 +107,6 @@ def iter_texts(
 
 
 def _val_stride(val_fraction: float) -> int:
-    """Every Nth document goes to the validation split (0 disables the split).
-
-    A random per-document coin flip leaves ``val.bin`` empty on small corpora
-    (30 documents at 1% has a ~74% chance of producing no validation data at
-    all), which only surfaces much later as an unreadable memmap at train time.
-    A deterministic stride is reproducible, stratifies evenly over the corpus,
-    and — together with always holding out the first document — guarantees a
-    non-empty validation split for any corpus with at least two documents.
-    """
     if not math.isfinite(val_fraction) or not 0 <= val_fraction <= 0.5:
         raise ValueError("val_fraction must be finite and in [0, 0.5]")
     if val_fraction == 0:
@@ -143,7 +121,6 @@ def prepare(
     dtype: str | None = None,
     **source_kwargs,
 ) -> dict:
-    """Tokenize a corpus into train/val memmaps plus meta.json."""
     if np is None:
         raise ImportError(
             "numpy is required for data preparation. Install with: pip install 'cafezin-lm[data]'"
@@ -208,7 +185,6 @@ def prepare(
 
 
 class TokenDataset:
-    """Random contiguous windows over a token memmap."""
 
     def __init__(self, bin_path: str | Path, dtype: str = "uint32") -> None:
         if np is None:

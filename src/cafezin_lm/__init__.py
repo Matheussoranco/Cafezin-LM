@@ -1,8 +1,3 @@
-"""Cafezin LM: hybrid linear/full-attention multimodal decoder.
-
-Experimental implementation of dense multimodal Qwen3.5, with a checkpoint
-layout based on ``maritaca-ai/S5-nano``.
-"""
 
 from .checkpoint import (
     REFERENCE_SPEC,

@@ -1,7 +1,3 @@
-"""Curriculum scheduling for Portuguese pretraining.
-
-Implements the 50/50 -> 90/10 PT/multilingual curriculum by token count.
-"""
 
 from __future__ import annotations
 
@@ -12,21 +8,19 @@ from typing import Literal
 
 
 class CurriculumStage(StrEnum):
-    """Stages of the curriculum."""
 
-    INITIAL = "initial"  # 50/50 PT/multilingual
-    TRANSITION = "transition"  # Annealing from 50/50 to 90/10
-    FINAL = "final"  # 90/10 PT/multilingual
+    INITIAL = "initial"
+    TRANSITION = "transition"
+    FINAL = "final"
 
 
 @dataclass(frozen=True)
 class CurriculumSchedule:
-    """Configuration for the PT/multilingual curriculum."""
 
     initial_pt_ratio: float = 0.5
     final_pt_ratio: float = 0.9
-    transition_tokens: int = 100_000_000_000  # 100B tokens
-    total_training_tokens: int = 200_000_000_000  # 200B tokens
+    transition_tokens: int = 100_000_000_000
+    total_training_tokens: int = 200_000_000_000
 
     def __post_init__(self) -> None:
         if not 0 <= self.initial_pt_ratio <= 1:
@@ -42,7 +36,6 @@ class CurriculumSchedule:
 
     @property
     def stage_boundaries(self) -> dict[CurriculumStage, tuple[int, int]]:
-        """Return token ranges for each stage."""
         return {
             CurriculumStage.INITIAL: (0, self.transition_tokens // 3 if self.transition_tokens > 0 else 0),
             CurriculumStage.TRANSITION: (
@@ -53,7 +46,6 @@ class CurriculumSchedule:
         }
 
     def pt_ratio_at(self, tokens_seen: int) -> float:
-        """Compute PT ratio at a given token count."""
         if tokens_seen >= self.transition_tokens:
             return self.final_pt_ratio
         if self.transition_tokens == 0:
@@ -63,11 +55,9 @@ class CurriculumSchedule:
         return self.initial_pt_ratio + progress * (self.final_pt_ratio - self.initial_pt_ratio)
 
     def multilingual_ratio_at(self, tokens_seen: int) -> float:
-        """Compute multilingual ratio at a given token count."""
         return 1.0 - self.pt_ratio_at(tokens_seen)
 
     def stage_at(self, tokens_seen: int) -> CurriculumStage:
-        """Determine curriculum stage at given token count."""
         if tokens_seen < self.transition_tokens:
             if tokens_seen < self.transition_tokens / 3:
                 return CurriculumStage.INITIAL
@@ -75,7 +65,6 @@ class CurriculumSchedule:
         return CurriculumStage.FINAL
 
     def to_dict(self) -> dict:
-        """Serialize to dictionary."""
         return {
             "initial_pt_ratio": self.initial_pt_ratio,
             "final_pt_ratio": self.final_pt_ratio,
@@ -89,7 +78,6 @@ class CurriculumSchedule:
 
     @classmethod
     def from_dict(cls, data: dict) -> CurriculumSchedule:
-        """Create from dictionary."""
         return cls(
             initial_pt_ratio=data.get("initial_pt_ratio", 0.5),
             final_pt_ratio=data.get("final_pt_ratio", 0.9),
@@ -103,25 +91,18 @@ def compute_curriculum_mix(
     multilingual_tokens: int,
     target_pt_ratio: float,
 ) -> tuple[int, int]:
-    """Compute how many tokens to sample from each corpus to achieve target ratio."""
     if target_pt_ratio <= 0:
         return 0, min(multilingual_tokens, pt_tokens + multilingual_tokens)
     if target_pt_ratio >= 1:
         return min(pt_tokens, pt_tokens + multilingual_tokens), 0
 
-    # We want: pt_used / (pt_used + multi_used) = target_pt_ratio
-    # So: pt_used = target_pt_ratio * (pt_used + multi_used)
-    # pt_used * (1 - target_pt_ratio) = target_pt_ratio * multi_used
-    # multi_used = pt_used * (1 - target_pt_ratio) / target_pt_ratio
 
-    # Use as much PT as possible, then compute multilingual needed
     max_pt = pt_tokens
     needed_multi = int(max_pt * (1 - target_pt_ratio) / target_pt_ratio)
 
     if needed_multi <= multilingual_tokens:
         return max_pt, needed_multi
     else:
-        # Limited by multilingual, compute PT needed
         max_multi = multilingual_tokens
         needed_pt = int(max_multi * target_pt_ratio / (1 - target_pt_ratio))
         return min(needed_pt, pt_tokens), max_multi
@@ -134,7 +115,6 @@ def apply_curriculum(
     tokenizer,
     tokens_seen: int = 0,
 ) -> tuple[list[str], dict]:
-    """Apply curriculum to select documents for current training step."""
     pt_ratio = schedule.pt_ratio_at(tokens_seen)
     stage = schedule.stage_at(tokens_seen)
 
@@ -148,12 +128,10 @@ def apply_curriculum(
         total_pt_tokens, total_multi_tokens, pt_ratio
     )
 
-    # Select documents to meet targets (greedy by token count)
     selected = []
     pt_tokens_used = 0
     multi_tokens_used = 0
 
-    # Sort by token count descending to use larger docs first
     pt_sorted = sorted(zip(pt_documents, pt_token_counts, strict=False), key=lambda x: -x[1])
     multi_sorted = sorted(zip(multilingual_documents, multi_token_counts, strict=False), key=lambda x: -x[1])
 
@@ -189,7 +167,6 @@ def curriculum_token_iterator(
     tokenizer,
     batch_tokens: int = 4096,
 ) -> Iterator[tuple[str, Literal["pt", "multilingual"]]]:
-    """Infinite iterator yielding documents according to curriculum schedule."""
     import random
 
     rng = random.Random(42)
@@ -214,7 +191,6 @@ def curriculum_token_iterator(
             multi_idx += 1
             source = "multilingual"
         else:
-            # Fallback to PT if multilingual exhausted
             doc = pt_shuffled[pt_idx % len(pt_shuffled)]
             pt_idx += 1
             source = "pt"

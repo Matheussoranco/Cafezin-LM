@@ -1,17 +1,4 @@
 #!/usr/bin/env python
-"""Main evaluation runner for Portuguese LM evaluation.
-
-This script orchestrates the full evaluation pipeline:
-1. Records evaluation metadata (versions, splits, contamination)
-2. Runs Portuguese benchmark tasks
-3. Computes bits-per-UTF-8-byte metric
-4. Compares baseline and candidate models
-5. Runs generative evaluation (MT-Bench/LLM-judge style)
-6. Generates comprehensive report
-
-Usage:
-    python scripts/run_eval.py --baseline-model /path/to/baseline --candidate-model /path/to/candidate --output-dir results/
-"""
 
 from __future__ import annotations
 
@@ -23,7 +10,6 @@ from pathlib import Path
 
 
 def run_script(script: str, args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """Run a Python script with arguments."""
     cmd = [sys.executable, script, *args]
     print(f"Running: {' '.join(cmd)}")
     return subprocess.run(cmd, cwd=cwd, capture_output=False, text=True)
@@ -83,7 +69,6 @@ def main() -> int:
 
     task_list = ",".join(tasks)
 
-    # Step 1: Record metadata
     if not args.skip_metadata:
         print("\n" + "=" * 60)
         print("Step 1: Recording evaluation metadata")
@@ -99,7 +84,6 @@ def main() -> int:
         if result.returncode != 0:
             print("Warning: Metadata recording failed")
 
-    # Step 2: Run baseline evaluation
     print("\n" + "=" * 60)
     print("Step 2: Evaluating baseline model")
     print("=" * 60)
@@ -122,7 +106,6 @@ def main() -> int:
         print("Baseline evaluation failed!")
         return result.returncode
 
-    # Step 3: Run candidate evaluation
     print("\n" + "=" * 60)
     print("Step 3: Evaluating candidate model")
     print("=" * 60)
@@ -145,7 +128,6 @@ def main() -> int:
         print("Candidate evaluation failed!")
         return result.returncode
 
-    # Step 4: Compute bits-per-UTF-8-byte for both models
     if not args.skip_perplexity:
         print("\n" + "=" * 60)
         print("Step 4: Computing bits-per-UTF-8-byte metric")
@@ -168,7 +150,6 @@ def main() -> int:
             if result.returncode != 0:
                 print(f"Warning: Perplexity computation failed for {name}")
 
-    # Step 5: Compare models
     if not args.skip_comparison:
         print("\n" + "=" * 60)
         print("Step 5: Comparing models")
@@ -194,7 +175,6 @@ def main() -> int:
         if result.returncode != 0:
             print("Warning: Model comparison failed")
 
-    # Step 6: Generative evaluation (MT-Bench/LLM-judge style)
     if not args.skip_generative:
         print("\n" + "=" * 60)
         print("Step 6: Generative evaluation (Brazilian Portuguese)")
@@ -221,7 +201,6 @@ def main() -> int:
         if result.returncode != 0:
             print("Warning: Generative evaluation failed")
 
-    # Step 7: Generate final summary report
     print("\n" + "=" * 60)
     print("Step 7: Generating final report")
     print("=" * 60)

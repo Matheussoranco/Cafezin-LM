@@ -1,12 +1,3 @@
-"""Tests for the Cafezin LM model architecture.
-
-These verify:
-- exact weight-name parity with the published checkpoint
-- linear-attention chunk vs recurrent path equivalence
-- full-attention gate correctness
-- MTP forward pass
-- generation (prefill chunk + recurrent decode) matches full forward
-"""
 
 import torch
 
@@ -40,7 +31,6 @@ def test_parameter_names_match_reference():
     assert "mtp.fc.weight" in spec
     assert "mtp.norm.weight" in spec
 
-    # lm_head is tied and NOT in state_dict
     assert "lm_head.weight" not in spec
 
     linear_layers = sum(1 for n in spec if "linear_attn" in n)
@@ -50,12 +40,6 @@ def test_parameter_names_match_reference():
 
 
 def test_linear_attn_chunk_vs_recurrent_equivalence():
-    """The chunked and recurrent gated-delta-rule implementations must agree.
-
-    This is the single most important numerical test for the linear-attention
-    path. The reference uses both paths (chunked for prefill, recurrent for
-    decode); they must produce bitwise-identical outputs for the same inputs.
-    """
     cfg = tiny_config()
     model = build_model(cfg, seed=42)
     model.eval()

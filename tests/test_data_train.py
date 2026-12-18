@@ -1,4 +1,3 @@
-"""Tests for the Cafezin LM data pipeline and training loop."""
 
 import os
 import tempfile
@@ -173,7 +172,6 @@ def test_train_tiny_smoke():
     with tempfile.TemporaryDirectory() as tmp:
         cfg = tiny_config()
 
-        # Create minimal data (tokens must be < vocab_size=256)
         train_tokens = np.random.randint(0, cfg.text.vocab_size, size=2000, dtype=np.uint32)
         val_tokens = np.random.randint(0, cfg.text.vocab_size, size=500, dtype=np.uint32)
         data_dir = os.path.join(tmp, "data")
@@ -219,7 +217,6 @@ def test_train_tiny_smoke():
         summary = train(cfg, train_cfg)
         assert isinstance(summary, str) or summary is not None
 
-        # Close memmaps explicitly before tmp cleanup
         import gc
 
         gc.collect()

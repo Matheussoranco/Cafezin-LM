@@ -1,4 +1,3 @@
-"""Tests for generative evaluation (Brazilian Portuguese)."""
 
 import sys
 from pathlib import Path
@@ -109,7 +108,6 @@ class TestGenerativeEvaluation:
 
         score = heuristic_judge(prompt, response, rubric, "heuristic")
 
-        # Should score well on cultural competence and language quality
         assert score.scores["cultural_competence"] >= 3
         assert score.scores["language_quality"] >= 3
         assert score.scores["factual_accuracy"] >= 3
@@ -195,7 +193,6 @@ class TestGenerativeEvaluation:
         categories = {p.category for p in prompts}
         assert categories == {"culture", "knowledge", "reasoning", "writing"}
 
-        # Each category should have 3 prompts
         for cat in categories:
             cat_prompts = [p for p in prompts if p.category == cat]
             assert len(cat_prompts) == 3

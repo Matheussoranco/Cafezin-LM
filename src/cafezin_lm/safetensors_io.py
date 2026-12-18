@@ -1,21 +1,3 @@
-"""Minimal safetensors reader/writer — torch + stdlib only.
-
-Safetensors is deliberately simple:
-
-    [8 bytes little-endian header length N][N bytes JSON header][tensor bytes]
-
-The JSON header maps each tensor name to ``{"dtype", "shape", "data_offsets"}``,
-where the offsets are relative to the start of the data section (immediately
-after the header). The header is space-padded so the data section starts on an
-8-byte boundary, which is what released checkpoints do.
-
-Implementing this here keeps the dependency list at torch + numpy while still
-reading and writing the exact files Hugging Face ships — including
-``bfloat16``, which numpy has no dtype for (it is carried as raw ``uint16``).
-`load_header` is the interesting one: it reads only the header, so the weight
-*spec* of a multi-gigabyte checkpoint can be verified over HTTP range requests
-without downloading a single weight.
-"""
 
 from __future__ import annotations
 
@@ -26,7 +8,6 @@ from typing import BinaryIO
 
 import torch
 
-# safetensors type string -> torch dtype
 ST_TO_TORCH: dict[str, torch.dtype] = {
     "F64": torch.float64,
     "F32": torch.float32,
@@ -72,7 +53,6 @@ def _tensor_bytes(tensor: torch.Tensor) -> memoryview:
 
 
 def build_header(tensors: dict[str, tuple[torch.Tensor, str]]) -> tuple[bytes, int]:
-    """Serialise a header. Returns (padded header bytes, data section size)."""
     header: dict[str, dict] = {}
     offset = 0
     for name, (tensor, st_dtype) in tensors.items():
@@ -94,7 +74,6 @@ def save_file(
     path: str | Path,
     metadata: dict[str, str] | None = None,
 ) -> int:
-    """Write a safetensors file. Returns the byte size written."""
     prepared: dict[str, tuple[torch.Tensor, str]] = {}
     for name, tensor in tensors.items():
         if tensor.dtype not in TORCH_TO_ST:
@@ -103,7 +82,6 @@ def save_file(
 
     header, data_size = build_header(prepared)
     if metadata:
-        # re-emit with __metadata__ included; it must not offset the data section
         merged = json.loads(header.decode("utf-8"))
         merged["__metadata__"] = {str(k): str(v) for k, v in metadata.items()}
         raw = json.dumps(merged, separators=(",", ":")).encode("utf-8")
@@ -140,13 +118,11 @@ def _read_header(fh: BinaryIO) -> dict:
 
 
 def load_header(path: str | Path) -> dict:
-    """Read only the JSON header of a safetensors file."""
     with Path(path).open("rb") as fh:
         return _read_header(fh)
 
 
 def parse_header_bytes(header: dict) -> dict[str, tuple[str, tuple[int, ...]]]:
-    """Header JSON -> {name: (dtype, shape)}."""
     return {name: (meta["dtype"], tuple(meta["shape"])) for name, meta in header.items()}
 
 
@@ -155,7 +131,6 @@ def load_file(
     keys: list[str] | None = None,
     device: str = "cpu",
 ) -> dict[str, torch.Tensor]:
-    """Read selected tensors using offsets relative to the data section."""
     path = Path(path)
     out = {}
     with path.open("rb") as fh:

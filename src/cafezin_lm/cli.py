@@ -1,19 +1,3 @@
-"""Cafezin LM command line interface.
-
-Commands:
-  spec             write a fresh spec.json from a built model
-  verify           compare a model against the reference fingerprint (offline)
-  prepare          tokenize a corpus into train/val memmaps
-  train            run training (resumable)
-  export           write a trained model in the HF layout (safetensors + index + config)
-  info             parameter count and memory estimate
-  generate         sample from a checkpoint (or a fresh model)
-  tokenizer-extend extend tokenizer with new tokens and grow embeddings
-  tokenizer-stats  measure tokenization statistics on a corpus
-  continue-pretrain continued pretraining from S5-nano (MS-001)
-  download-s5nano  download S5-nano checkpoint to local cache
-  smoke-test       clean reload and generate on CPU fixture
-"""
 
 from __future__ import annotations
 
@@ -83,7 +67,6 @@ def _checkpoint_model(src: Path, fallback_preset: str) -> CafezinLM:
     with torch.device("meta"):
         model = build_model(cfg)
     load_hf_checkpoint(model, src, assign=True)
-    # These small, non-persistent RoPE buffers are absent from the weight files.
     model.model.language_model.rotary_emb = TextRotaryEmbedding(cfg.text)
     model.model.visual.rotary_pos_emb = VisionRotaryEmbedding(cfg.vision)
     return model
@@ -318,7 +301,6 @@ def cmd_tokenizer_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_continue_pretrain(args: argparse.Namespace) -> int:
-    """Run continued pretraining from S5-nano (MS-001)."""
     if args.config:
         config_path = Path(args.config)
         if not config_path.exists():
@@ -371,7 +353,6 @@ def cmd_continue_pretrain(args: argparse.Namespace) -> int:
 
 
 def cmd_download_s5nano(args: argparse.Namespace) -> int:
-    """Download S5-nano checkpoint to local cache."""
     cache_dir = download_s5nano_checkpoint(
         cache_dir=args.cache_dir,
         repo=args.source_repo,
@@ -382,13 +363,11 @@ def cmd_download_s5nano(args: argparse.Namespace) -> int:
 
 
 def cmd_smoke_test(args: argparse.Namespace) -> int:
-    """Run smoke test: clean reload and generate on CPU."""
     smoke_test_cpu(args.checkpoint, args.tokenizer, args.prompt, args.max_new)
     return 0
 
 
 def cmd_model_card(args: argparse.Namespace) -> int:
-    """Render model card from evaluation results."""
     data = load_evaluation_results(
         run_eval_output_dir=args.run_eval_dir,
         generative_output_dir=args.generative_dir,
@@ -446,7 +425,6 @@ def cmd_tokenizer_extend(args: argparse.Namespace) -> int:
     if args.dry_run:
         if heldout_texts:
             new_tokens = [c[0] for c in candidates]
-            # We can't easily simulate without actually extending, so just report candidates
             print("\nDry run: would add", len(new_tokens), "tokens")
         return 0
 
@@ -669,7 +647,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-new", type=int, default=32, help="max new tokens for smoke test")
     p.set_defaults(func=cmd_continue_pretrain)
 
-    # download-s5nano
     p = sub.add_parser("download-s5nano", help="download S5-nano checkpoint to local cache")
     p.add_argument("--source-repo", default=REFERENCE_REPO, help="HF repo for S5-nano checkpoint")
     p.add_argument("--source-revision", default=REFERENCE_REVISION, help="HF revision for S5-nano")

@@ -1,13 +1,4 @@
 #!/usr/bin/env python
-"""Compare baseline and candidate models on Portuguese benchmarks.
-
-This script runs evaluation on both a baseline model and a candidate model,
-then produces a comparative report showing:
-- Per-task metrics for both models
-- Multilingual retention/regression analysis
-- Bits-per-UTF-8-byte comparison
-- Statistical significance (where applicable)
-"""
 
 from __future__ import annotations
 
@@ -29,7 +20,6 @@ def run_evaluation(
     num_fewshot: int | None = None,
     include_path: str | None = None,
 ) -> dict[str, Any]:
-    """Run lm_eval and return parsed results."""
     cmd = [
         "lm_eval",
         "--model", "hf",
@@ -72,7 +62,6 @@ def compare_results(
     candidate_results: dict[str, Any],
     threshold: float = 0.01,
 ) -> dict[str, Any]:
-    """Compare baseline and candidate results."""
     comparison = {
         "task_comparison": {},
         "summary": {
@@ -128,8 +117,6 @@ def compare_results(
             "metrics": task_diff,
         }
 
-    # Multilingual retention analysis
-    # Group tasks by language/category
     pt_tasks = [t for t in all_tasks if any(x in t for x in ["pt", "por", "assin", "faquad", "flores_pt", "belebele_por"])]
     other_tasks = [t for t in all_tasks if t not in pt_tasks]
 
@@ -163,7 +150,6 @@ def generate_report(
     candidate_name: str,
     output_path: Path,
 ) -> None:
-    """Generate a human-readable comparison report."""
     with open(output_path, "w") as f:
         f.write("# Model Comparison Report\n\n")
         f.write(f"**Baseline:** {baseline_name}\n")

@@ -1,24 +1,4 @@
 #!/usr/bin/env python
-"""Generative evaluation for Brazilian Portuguese using MT-Bench/LLM-judge style.
-
-This script implements the generative evaluation pipeline:
-1. Load held-out prompt set (versioned)
-2. Generate responses from baseline and candidate models
-3. Score responses using LLM judge with versioned rubric
-4. Export per-example scores and aggregate comparison
-5. Document evaluation limitations
-
-Usage:
-    python scripts/eval_generative_br.py \
-        --baseline-model /path/to/baseline \
-        --candidate-model /path/to/candidate \
-        --tokenizer-path /path/to/tokenizer.json \
-        --output-dir results/generative_eval \
-        --prompts eval/generative/prompts_v1.json \
-        --rubric eval/generative/rubric_v1.json \
-        --judge-model gpt-4o \
-        --generation-config '{"temperature": 0.7, "top_p": 0.9, "max_tokens": 1024}'
-"""
 
 from __future__ import annotations
 
@@ -42,7 +22,6 @@ from cafezin_lm import Tokenizer, build_model, tiny_config
 
 @dataclass
 class GenerationConfig:
-    """Configuration for text generation."""
     temperature: float = 0.7
     top_p: float = 0.9
     top_k: int = 50
@@ -53,7 +32,6 @@ class GenerationConfig:
 
 @dataclass
 class Prompt:
-    """A single evaluation prompt."""
     id: str
     category: str
     prompt: str
@@ -63,7 +41,6 @@ class Prompt:
 
 @dataclass
 class ModelResponse:
-    """A model's response to a prompt."""
     model_name: str
     prompt_id: str
     prompt: str
@@ -75,10 +52,9 @@ class ModelResponse:
 
 @dataclass
 class JudgeScore:
-    """Scores from LLM judge."""
     model_name: str
     prompt_id: str
-    scores: dict[str, int]  # dimension -> 1-5
+    scores: dict[str, int]
     justifications: dict[str, str]
     final_score: float
     judge_model: str
@@ -87,7 +63,6 @@ class JudgeScore:
 
 @dataclass
 class EvaluationResult:
-    """Complete evaluation result for one model on one prompt."""
     prompt: Prompt
     baseline_response: ModelResponse
     candidate_response: ModelResponse
@@ -96,7 +71,6 @@ class EvaluationResult:
 
 
 def load_prompts(path: Path) -> list[Prompt]:
-    """Load prompts from JSON file."""
     with open(path) as f:
         data = json.load(f)
     
@@ -113,13 +87,11 @@ def load_prompts(path: Path) -> list[Prompt]:
 
 
 def load_rubric(path: Path) -> dict[str, Any]:
-    """Load scoring rubric from JSON file."""
     with open(path) as f:
         return json.load(f)
 
 
 def build_model_and_tokenizer(model_path: str, tokenizer_path: str, config_name: str = "tiny") -> tuple:
-    """Load model and tokenizer."""
     tokenizer = Tokenizer(tokenizer_path)
     
     if config_name == "tiny":
@@ -143,7 +115,6 @@ def generate_response(
     generation_config: GenerationConfig,
     device: str = "cuda"
 ) -> tuple[str, float, int]:
-    """Generate a response from the model."""
     model.to(device)
     model.eval()
 
@@ -156,7 +127,7 @@ def generate_response(
         generated = input_tensor.clone()
         
         for _ in range(generation_config.max_tokens):
-            logits, _ = model(generated[:, -2048:])  # Limit context
+            logits, _ = model(generated[:, -2048:])
             next_token_logits = logits[0, -1, :] / generation_config.temperature
 
             if generation_config.repetition_penalty != 1.0:
@@ -190,7 +161,6 @@ def generate_response(
     
     generation_time_ms = (time.time() - start_time) * 1000
     
-    # Decode only new tokens
     new_tokens = generated[0, len(input_ids):].tolist()
     response = tokenizer.decode(new_tokens)
     tokens_generated = len(new_tokens)
@@ -205,7 +175,6 @@ def call_llm_judge(
     judge_model: str,
     judge_config: dict[str, Any]
 ) -> JudgeScore:
-    """Call LLM judge to score a response."""
     dims = rubric["dimensions"]
     rubric_summary = "\n".join([
         f"- {k}: {v['name']} (peso {v['weight']}) - {v['description']}"
@@ -219,15 +188,9 @@ def call_llm_judge(
         rubric_summary=rubric_summary
     )
     
-    # Use a simple approach: call via subprocess to a judge script
-    # In production, this would call an API (OpenAI, Anthropic, etc.)
-    # For now, we'll use a local judge or simulate
     
     _ = f"{system_prompt}\n\n{user_prompt}"
     
-    # Try to use a local model or API
-    # For this implementation, we'll create a fallback heuristic judge
-    # and document that a real LLM judge should be used
     
     return heuristic_judge(prompt, response, rubric, judge_model)
 
@@ -238,8 +201,6 @@ def heuristic_judge(
     rubric: dict[str, Any],
     judge_model: str
 ) -> JudgeScore:
-    """Heuristic judge for offline testing. Replace with real LLM judge in production."""
-    # This is a simplified heuristic - in reality, use GPT-4, Claude, or similar
     dims = rubric["dimensions"]
 
     response_len = len(response)
@@ -254,7 +215,6 @@ def heuristic_judge(
     scores = {}
     justifications = {}
     
-    # Factual accuracy: heuristic based on presence of key terms
     factual_terms = len([t for t in has_brazilian_terms])
     if factual_terms >= 3:
         scores["factual_accuracy"] = 4
@@ -336,7 +296,6 @@ def run_generative_evaluation(
     config_name: str = "tiny",
     limit: int | None = None
 ) -> dict[str, Any]:
-    """Run the complete generative evaluation pipeline."""
     
     if generation_config is None:
         generation_config = GenerationConfig()
@@ -495,7 +454,6 @@ def run_generative_evaluation(
 
 
 def compute_aggregate(results: list[EvaluationResult]) -> dict[str, Any]:
-    """Compute aggregate statistics."""
     categories = {}
     difficulties = {}
     
@@ -561,7 +519,6 @@ def compute_aggregate(results: list[EvaluationResult]) -> dict[str, Any]:
 
 
 def generate_report(output: dict[str, Any], report_path: Path) -> None:
-    """Generate human-readable markdown report."""
     with open(report_path, "w") as f:
         f.write("# Brazilian Portuguese Generative Evaluation Report\n\n")
         
@@ -632,7 +589,6 @@ def generate_report(output: dict[str, Any], report_path: Path) -> None:
 
 
 def get_limitations() -> list[str]:
-    """Return documented evaluation limitations."""
     return [
         "Judge model is heuristic (offline fallback); production evaluation requires a capable LLM judge (GPT-4, Claude, etc.) with the specified rubric.",
         "Held-out prompt set v1 contains only 12 prompts across 4 categories; larger and more diverse sets needed for robust evaluation.",

@@ -1,21 +1,3 @@
-"""Cafezin LM: a hybrid linear/full-attention multimodal decoder, in pure PyTorch.
-
-A faithful port of the Qwen3.5-VL architecture family. Every module attribute
-name is chosen so that ``state_dict()`` keys match the reference checkpoint
-*exactly* — ``model.language_model.layers.3.self_attn.q_proj.weight`` and
-friends — which is what makes the weights interchangeable rather than merely
-similar. `cafezin_lm.checkpoint` proves that claim against the real files.
-
-The one component with no public reference is the MTP head: the reference
-loader ignores ``^mtp.*``, so its wiring is inferred from the tensor shapes
-(``fc`` mapping 2 x hidden -> hidden, one full-attention decoder layer, shared
-embeddings) and the standard multi-token-prediction formulation. It is
-documented as inferred, not copied.
-
-Precision note: the chunked gated-delta-rule path computes in float32
-internally, exactly like the reference. The linear-attention layers are the
-numerically delicate part of this architecture; do not "optimise" that away.
-"""
 
 from __future__ import annotations
 
@@ -32,7 +14,6 @@ CHUNK_SIZE = 64
 
 
 class RMSNormZeroCentered(nn.Module):
-    """RMSNorm whose weight is a *delta* around 1: `out = norm(x) * (1 + w)`."""
 
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
@@ -45,7 +26,6 @@ class RMSNormZeroCentered(nn.Module):
 
 
 class RMSNorm(nn.Module):
-    """Plain RMSNorm with a direct per-channel scale (weight initialised to 1)."""
 
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
@@ -58,11 +38,6 @@ class RMSNorm(nn.Module):
 
 
 class RMSNormGated(nn.Module):
-    """RMSNorm then a SiLU gate — the head-wise norm closing a linear-attention block.
-
-    Note the order: normalise, *then* gate. The gate is applied in float32 and
-    the result cast back, which is what the reference does.
-    """
 
     def __init__(self, hidden_size: int, eps: float = 1e-6) -> None:
         super().__init__()
@@ -80,12 +55,6 @@ class RMSNormGated(nn.Module):
 
 
 class LayerNorm(nn.Module):
-    """LayerNorm for the vision tower, with an optional zero-centred scale.
-
-    ``zero_centered=True`` computes ``(1 + weight)`` like the rest of this model;
-    the default follows the reference port, which uses the stored weight as-is.
-    See ``VisionConfig.zero_centered_norm``.
-    """
 
     def __init__(self, dim: int, eps: float = 1e-6, zero_centered: bool = False) -> None:
         super().__init__()
@@ -108,11 +77,6 @@ def rotate_half(x: torch.Tensor) -> torch.Tensor:
 def apply_rotary_pos_emb(
     q: torch.Tensor, k: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, unsqueeze_dim: int = 1
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Rotate the leading `cos.shape[-1]` channels; pass the rest through.
-
-    Partial rotary: only 64 of each 256-wide head is rotated, so the tail is
-    concatenated back untouched.
-    """
     cos = cos.unsqueeze(unsqueeze_dim)
     sin = sin.unsqueeze(unsqueeze_dim)
     rotary_dim = cos.shape[-1]
@@ -124,13 +88,6 @@ def apply_rotary_pos_emb(
 
 
 class TextRotaryEmbedding(nn.Module):
-    """Partial-rotary mRoPE for the text decoder.
-
-    Three position grids (temporal, height, width) are packed into one rotary
-    table: grid 0 fills the whole table, then grids H and W overwrite interleaved
-    slices. For text-only input the three grids are identical and this degenerates
-    to ordinary RoPE — which is why a text-only model still needs the 3-row form.
-    """
 
     def __init__(self, cfg: TextConfig) -> None:
         super().__init__()
@@ -148,7 +105,6 @@ class TextRotaryEmbedding(nn.Module):
     def forward(
         self, x: torch.Tensor, position_ids: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        # position_ids: (3, B, T)
         if position_ids.ndim == 2:
             position_ids = position_ids.unsqueeze(0).expand(3, -1, -1)
         if position_ids.shape[0] == 1:
@@ -165,8 +121,8 @@ class TextRotaryEmbedding(nn.Module):
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
     def recomposition_frequencies(self, freq: torch.Tensor) -> torch.Tensor:
-        freqs_thw = freq[0].clone()  # start from the temporal grid
-        for grid, offset in enumerate((1, 2), start=1):  # overwrite H, then W slots
+        freqs_thw = freq[0].clone()
+        for grid, offset in enumerate((1, 2), start=1):
             length = self.mrope_section[grid] * 3
             idx = slice(offset, length, 3)
             freqs_thw[..., idx] = freq[grid, ..., idx]
@@ -174,7 +130,6 @@ class TextRotaryEmbedding(nn.Module):
 
 
 class VisionRotaryEmbedding(nn.Module):
-    """Axial 2-D RoPE: half the head for the height axis, half for the width."""
 
     def __init__(self, cfg: VisionConfig) -> None:
         super().__init__()
@@ -190,7 +145,6 @@ class VisionRotaryEmbedding(nn.Module):
     def forward(
         self, x: torch.Tensor, position_ids: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        # position_ids: (2, N) — row 0 = h, row 1 = w
         freqs = position_ids[..., None].float() * self.inv_freq.to(x.device)
         cos = self.recomposition_frequencies(freqs.cos() * self.attention_scaling)
         sin = self.recomposition_frequencies(freqs.sin() * self.attention_scaling)
@@ -217,23 +171,12 @@ def chunk_gated_delta_rule(
     output_final_state: bool = False,
     use_qk_l2norm_in_kernel: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Chunked gated delta rule (the training-time linear-attention kernel).
-
-        S_t = S_{t-1} * exp(g_t) * (I - beta_t k_t k_t^T) + beta_t v_t k_t^T
-        o_t = S_t^T q_t
-
-    evaluated in O(T * chunk) rather than O(T^2) attention. Rather than looping
-    over tokens, it splits the sequence into chunks and solves each chunk's
-    "UT transform" (a unit lower-triangular system) so the intra-chunk part is a
-    few matmuls, then scans the per-chunk states.
-    """
     initial_dtype = query.dtype
     batch_size, sequence_length, num_k_heads, k_head_dim = key.shape
     num_v_heads, v_head_dim = value.shape[-2:]
     recurrent_state_shape = (batch_size, num_v_heads, k_head_dim, v_head_dim)
     decay = g
 
-    # Grouped value attention: each q/k head serves (Hv // Hk) consecutive values.
     if num_k_heads != num_v_heads:
         repeats = num_v_heads // num_k_heads
         query = query.repeat_interleave(repeats, dim=2)
@@ -255,7 +198,6 @@ def chunk_gated_delta_rule(
     total = sequence_length + pad_size
     num_chunks = total // chunk_size
 
-    # beta is the state's per-token learning rate; apply it to K and V up front.
     v_beta = value * beta.unsqueeze(-1)
     k_beta = key * beta.unsqueeze(-1)
 
@@ -269,7 +211,6 @@ def chunk_gated_delta_rule(
         1
     )
 
-    # Decay is in log space, so a cumsum is a running product of gates.
     cum_decay = decay.cumsum(dim=3)
     pairwise_decay = cum_decay.unsqueeze(4) - cum_decay.unsqueeze(3)
     pairwise_decay = pairwise_decay.masked_fill(strictly_upper, float("-inf")).exp()
@@ -278,8 +219,6 @@ def chunk_gated_delta_rule(
     intra_chunk_attn = (query @ key.transpose(-1, -2)) * pairwise_decay
     decayed_k_beta = k_beta * cum_decay.exp().unsqueeze(-1)
 
-    # Solve the unit-lower-triangular UT system: this converts a sequence of
-    # delta-rule updates into two triangular solves.
     new_values = torch.linalg.solve_triangular(ut_system, v_beta, upper=False, unitriangular=True)
     k_cumdecay = torch.linalg.solve_triangular(
         ut_system, decayed_k_beta, upper=False, unitriangular=True
@@ -294,14 +233,11 @@ def chunk_gated_delta_rule(
 
     core_attn_out = torch.zeros_like(new_values)
 
-    # Apply the within-chunk decay once instead of per chunk.
     query = query * cum_decay.exp().unsqueeze(-1)
     key = key * (cum_decay[..., -1:] - cum_decay).exp().unsqueeze(-1)
     chunk_decay = cum_decay[..., -1].exp()[..., None, None]
 
     for i in range(num_chunks):
-        # Only the part of the chunk's values the old state cannot already
-        # predict is written into the state — the delta rule's correction term.
         v_new = new_values[:, :, i] - k_cumdecay[:, :, i] @ last_recurrent_state
         inter_chunk_attn = query[:, :, i] @ last_recurrent_state
         core_attn_out[:, :, i] = inter_chunk_attn + intra_chunk_attn[:, :, i] @ v_new
@@ -328,11 +264,6 @@ def recurrent_gated_delta_rule(
     output_final_state: bool = False,
     use_qk_l2norm_in_kernel: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Token-by-token form of the same rule — the decode path.
-
-    Kept because it is the definition the chunked kernel must agree with, and
-    `tests/test_model.py` asserts they do.
-    """
     initial_dtype = query.dtype
     batch_size, sequence_length, num_k_heads, k_head_dim = key.shape
     num_v_heads, v_head_dim = value.shape[-2:]
@@ -376,7 +307,6 @@ def recurrent_gated_delta_rule(
 
 
 class GatedDeltaNet(nn.Module):
-    """Linear-attention token mixer: depthwise causal conv -> gated delta rule -> gated norm."""
 
     def __init__(self, cfg: TextConfig, layer_idx: int) -> None:
         super().__init__()
@@ -401,7 +331,6 @@ class GatedDeltaNet(nn.Module):
             padding=self.conv_kernel_size - 1,
         )
 
-        # Discretisation step (never negative: softplus) and per-head decay.
         self.dt_bias = nn.Parameter(torch.ones(self.num_v_heads))
         self.A_log = nn.Parameter(torch.zeros(self.num_v_heads))
 
@@ -433,7 +362,6 @@ class GatedDeltaNet(nn.Module):
 
         conv_state = cache.conv_state(self.layer_idx, self.conv_dim) if cache is not None else None
         if conv_state is not None:
-            # Depthwise causal conv over the window carried from the previous step.
             window = torch.cat([conv_state, mixed_qkv], dim=-1).to(self.conv1d.weight.dtype)
             keep = self.conv_kernel_size - 1
             cache.set_conv_state(self.layer_idx, window[:, :, -keep:] if keep else window[:, :, :0])
@@ -458,8 +386,6 @@ class GatedDeltaNet(nn.Module):
         value = value.reshape(batch_size, seq_len, -1, self.head_v_dim)
 
         beta = b.sigmoid()
-        # g <= 0 always: exp(g) is the state's decay factor. float32 keeps
-        # A_log.exp() finite when the model is loaded in half precision.
         g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias.float())
 
         recurrent_state = (
@@ -486,7 +412,6 @@ class GatedDeltaNet(nn.Module):
 
 
 class Attention(nn.Module):
-    """Full attention with GQA and a sigmoid gate on the output (attn_output_gate)."""
 
     def __init__(self, cfg: TextConfig, layer_idx: int) -> None:
         super().__init__()
@@ -554,7 +479,6 @@ class Attention(nn.Module):
             key,
             value,
             attn_mask=attn_mask,
-            # a mask already encodes causality; only the mask-free path may use the flag
             is_causal=attn_mask is None and seq_len > 1,
             scale=self.scaling,
             dropout_p=self.attention_dropout if self.training else 0.0,
@@ -573,16 +497,6 @@ class Attention(nn.Module):
         attention_mask: torch.Tensor | None,
         cache: GenerationCache | None,
     ) -> torch.Tensor | None:
-        """Boolean keep-mask over (query, key) for both prefill and decode.
-
-        Returns None when a plain causal flag is enough (the common training
-        path). Query position ``p`` may read key ``k`` iff ``k <= p``, which is
-        what makes a cached decode step attend over everything already written
-        while a multi-token continuation stays causal. Padding keys are removed
-        as well; a row left with nothing to attend to is opened up instead of
-        left all-masked, because SDPA turns an all-masked row into NaN and those
-        rows are padding anyway (excluded from the loss).
-        """
         past = cache.prefill_length if cache is not None else 0
         if past == 0 and attention_mask is None:
             return None
@@ -611,7 +525,6 @@ class MLP(nn.Module):
 
 
 class DecoderLayer(nn.Module):
-    """One text block: pre-norm token mixer, then pre-norm SwiGLU MLP."""
 
     def __init__(self, cfg: TextConfig, layer_idx: int, block_type: str | None = None) -> None:
         super().__init__()
@@ -654,7 +567,6 @@ class DecoderLayer(nn.Module):
 
 
 class MTP(nn.Module):
-    """One-layer multi-token-prediction head (inferred wiring — see module docstring)."""
 
     def __init__(self, cfg: TextConfig) -> None:
         super().__init__()
@@ -708,7 +620,6 @@ class VisionPatchEmbed(nn.Module):
 
 
 class VisionPatchMerger(nn.Module):
-    """Fuse each 2x2 patch group into one token and project to the text width."""
 
     def __init__(self, cfg: VisionConfig) -> None:
         super().__init__()
@@ -716,7 +627,6 @@ class VisionPatchMerger(nn.Module):
         self.norm = LayerNorm(cfg.hidden_size, eps=1e-6, zero_centered=cfg.zero_centered_norm)
         self.linear_fc1 = nn.Linear(self.hidden_size, self.hidden_size)
         self.linear_fc2 = nn.Linear(self.hidden_size, cfg.out_hidden_size)
-        # Use exact GELU (approximate='none') to match HF Qwen3.5-VL merger
         self.act_fn = nn.GELU(approximate="none")
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -766,8 +676,6 @@ class VisionAttention(nn.Module):
         key = key.transpose(0, 1).unsqueeze(0)
         value = value.transpose(0, 1).unsqueeze(0)
 
-        # Images are packed into one sequence; attention never crosses an image
-        # boundary, so each image is attended separately.
         lengths = (cu_seqlens[1:] - cu_seqlens[:-1]).tolist()
         q_splits = torch.split(query, lengths, dim=2)
         k_splits = torch.split(key, lengths, dim=2)
@@ -819,14 +727,6 @@ def bilinear_grid_indices_and_weights(
     num_grid_per_side: int,
     device: torch.device | str = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Bilinear resampling of the learned square position grid onto each image grid.
-
-    ``align_corners=True`` semantics, matching the reference: a grid of size 1
-    maps to position 0, and the corners of an NxN grid map exactly onto the
-    learned grid's corners. Returns (indices (N, 4), weights (N, 4)) so the
-    caller can do ``(pos_embed(indices) * weights[..., None]).sum(1)`` in one
-    gather.
-    """
     side = num_grid_per_side
     indices = []
     weights = []
@@ -869,7 +769,6 @@ def bilinear_grid_indices_and_weights(
 
 
 def vision_position_ids(grid_thw: torch.Tensor) -> torch.Tensor:
-    """Height and width coordinates for raster-ordered patches in each frame."""
     rows = []
     for t, h, w in grid_thw.tolist():
         height, width = torch.meshgrid(torch.arange(h), torch.arange(w), indexing="ij")
@@ -901,7 +800,6 @@ class VisionModel(nn.Module):
         self.merger = VisionPatchMerger(cfg)
 
     def forward(self, pixel_values: torch.Tensor, grid_thw: torch.Tensor) -> torch.Tensor:
-        """pixel_values: (sum(t*h*w), C*temporal*patch*patch). Returns (tokens, out_hidden)."""
         index, weight = bilinear_grid_indices_and_weights(
             grid_thw, self.num_grid_per_side, device=pixel_values.device
         )
@@ -935,9 +833,6 @@ class VisionModel(nn.Module):
 
 
 class GenerationCache:
-    """Incremental-decode state: conv windows and recurrent states for the linear
-    layers, growing K/V for the full-attention layers.
-    """
 
     def __init__(self, cfg: ModelConfig, batch_size: int, device: torch.device | str) -> None:
         self.cfg = cfg
@@ -1055,7 +950,6 @@ class TextModel(nn.Module):
 
 
 class Model(nn.Module):
-    """The multimodal trunk: vision tower + text decoder, as named in the checkpoint."""
 
     def __init__(self, cfg: ModelConfig) -> None:
         super().__init__()
@@ -1115,7 +1009,6 @@ class Model(nn.Module):
 
 
 class CafezinLM(nn.Module):
-    """The whole model: loss-bearing head over `Model` plus the MTP module."""
 
     def __init__(self, cfg: ModelConfig | None = None) -> None:
         super().__init__()
@@ -1135,7 +1028,6 @@ class CafezinLM(nn.Module):
             if getattr(module, "bias", None) is not None:
                 nn.init.zeros_(module.bias)
         elif isinstance(module, RMSNormZeroCentered):
-            # zero => effective scale of exactly 1
             nn.init.zeros_(module.weight)
         elif isinstance(module, RMSNorm):
             nn.init.ones_(module.weight)
@@ -1144,8 +1036,6 @@ class CafezinLM(nn.Module):
         for module in self.modules():
             if isinstance(module, GatedDeltaNet):
                 nn.init.ones_(module.dt_bias)
-                # log(A) with A ~ U(0.01, 16): the lower bound stays off zero so
-                # exp(A_log) never collapses the memory to nothing.
                 noise = torch.empty(module.num_v_heads).uniform_(0.01, 16).log_()
                 with torch.no_grad():
                     module.A_log.copy_(noise.to(module.A_log.device))
@@ -1192,7 +1082,6 @@ class CafezinLM(nn.Module):
         if targets.shape != input_ids.shape:
             raise ValueError("targets must contain one next-token label per input token")
 
-        # TokenDataset supplies next-token targets aligned with the input positions.
         loss = F.cross_entropy(
             logits.flatten(0, 1),
             targets.flatten(),
@@ -1217,7 +1106,6 @@ class CafezinLM(nn.Module):
         position_ids: torch.Tensor | None = None,
         cache: GenerationCache | None = None,
     ) -> torch.Tensor:
-        """Logits for the token *two* positions ahead, from trunk hidden states."""
         trunk = hidden_states[:, : hidden_states.size(1) - 1]
         next_ids = input_ids[:, 1 : hidden_states.size(1)]
         next_embeds = self.model.language_model.embed_tokens(next_ids)
@@ -1243,7 +1131,6 @@ class CafezinLM(nn.Module):
         eos_token_id: int | None = None,
         vocab_limit: int | None = None,
     ) -> torch.Tensor:
-        """Incremental decode using the linear-attention state cache."""
         self.eval()
         device = next(self.parameters()).device
         input_ids = input_ids.to(device)
@@ -1289,7 +1176,6 @@ class CafezinLM(nn.Module):
 
 
 def build_model(cfg: ModelConfig | None = None, seed: int | None = None) -> CafezinLM:
-    """Instantiate the model; `seed` makes the initialisation reproducible."""
     if seed is not None:
         torch.manual_seed(seed)
     return CafezinLM(cfg)
@@ -1299,7 +1185,7 @@ def parameter_count_breakdown(model: CafezinLM) -> dict[str, int]:
     totals = {"language_model": 0, "visual": 0, "mtp": 0, "embedding": 0}
     seen: set[int] = set()
     for name, param in model.named_parameters(remove_duplicate=False):
-        if id(param) in seen:  # skip a tied lm_head
+        if id(param) in seen:
             continue
         seen.add(id(param))
         if name.startswith("model.visual."):
@@ -1315,58 +1201,56 @@ def parameter_count_breakdown(model: CafezinLM) -> dict[str, int]:
 
 
 def parameter_count_estimate(text: TextConfig) -> int:
-    """Text-decoder parameter count without instantiating anything (for budgeting)."""
     h = text.hidden_size
     emb = text.vocab_size * h
     mlp = 3 * h * text.intermediate_size
 
     linear = (
-        text.linear_conv_dim * h  # in_proj_qkv
-        + text.linear_value_dim * h  # in_proj_z
-        + 2 * text.linear_num_value_heads * h  # in_proj_b, in_proj_a
-        + h * text.linear_value_dim  # out_proj
-        + text.linear_conv_dim * text.linear_conv_kernel_dim  # depthwise conv
-        + 2 * text.linear_num_value_heads  # dt_bias, A_log
-        + text.linear_value_head_dim  # gated norm (per-head width, not per-head count)
+        text.linear_conv_dim * h
+        + text.linear_value_dim * h
+        + 2 * text.linear_num_value_heads * h
+        + h * text.linear_value_dim
+        + text.linear_conv_dim * text.linear_conv_kernel_dim
+        + 2 * text.linear_num_value_heads
+        + text.linear_value_head_dim
     )
     full = (
         text.num_attention_heads * text.head_dim * 2 * h
-        + 2 * text.num_key_value_heads * text.head_dim * h  # k_proj, v_proj
-        + text.num_attention_heads * text.head_dim * h  # o_proj
-        + 2 * text.head_dim  # q_norm, k_norm
+        + 2 * text.num_key_value_heads * text.head_dim * h
+        + text.num_attention_heads * text.head_dim * h
+        + 2 * text.head_dim
     )
-    norms = 2 * h  # input_layernorm, post_attention_layernorm
+    norms = 2 * h
     return (
         emb
         + text.num_linear_attention_layers * (mlp + linear + norms)
         + text.num_full_attention_layers * (mlp + full + norms)
-        + h  # final norm
+        + h
     )
 
 
 def parameter_count_estimate_full(cfg: ModelConfig) -> int:
-    """Whole model: text decoder + MTP (shares embeddings) + vision tower."""
     text, vision = cfg.text, cfg.vision
     h, inter = text.hidden_size, text.intermediate_size
     mtp = (
-        2 * h * h  # fc: 2h -> h
-        + 3 * h * inter  # one full decoder layer's MLP
+        2 * h * h
+        + 3 * h * inter
         + text.num_attention_heads * text.head_dim * 2 * h
         + 2 * text.num_key_value_heads * text.head_dim * h
         + text.num_attention_heads * text.head_dim * h
         + 2 * text.head_dim
-        + 2 * h  # that layer's two norms
-        + 3 * h  # pre_fc_norm_hidden, pre_fc_norm_embedding, final norm
+        + 2 * h
+        + 3 * h
     ) * text.mtp_num_hidden_layers
     vh, vinter = vision.hidden_size, vision.intermediate_size
     patch = vision.in_channels * vision.temporal_patch_size * vision.patch_size**2 * vh + vh
     block = (
-        4 * vh * vh  # qkv (3x) + proj
-        + 4 * vh  # their biases
+        4 * vh * vh
+        + 4 * vh
         + 2 * vh * vinter
         + vh
-        + vinter  # mlp fc1/fc2 with biases
-        + 4 * vh  # two LayerNorms
+        + vinter
+        + 4 * vh
     )
     merge = vision.spatial_merge_unit * vh
     merger = (

@@ -1,11 +1,3 @@
-"""Tokenizer extension infrastructure for Cafezin LM.
-
-This module provides utilities to:
-1. Mine candidate tokens from a corpus (e.g., Brazilian Portuguese text)
-2. Extend a tokenizer with new tokens while preserving existing IDs
-3. Initialize new embedding rows from mean decomposition under the original tokenizer
-4. Export/import extended tokenizer + checkpoint pairs
-"""
 
 from __future__ import annotations
 
@@ -22,7 +14,6 @@ if TYPE_CHECKING:
 
 
 def count_token_frequencies(tokenizer: Tokenizer, texts: list[str]) -> Counter[int]:
-    """Count token frequencies in a list of texts using the given tokenizer."""
     freq: Counter[int] = Counter()
     for text in texts:
         ids = tokenizer.encode(text, eos=False)
@@ -36,14 +27,10 @@ def mine_candidate_tokens(
     min_frequency: int = 10,
     max_candidates: int = 1000,
 ) -> list[tuple[str, int]]:
-    """Mine candidate tokens from a corpus that would improve tokenization."""
-    # Get the underlying HF tokenizer to access BPE internals
     hf_tok = tokenizer._tokenizer
     vocab = hf_tok.get_vocab(with_added_tokens=True)
     id_to_token = {v: k for k, v in vocab.items()}
 
-    # Encode all texts and count subtoken sequences
-    # For each position, look at n-grams of tokens that could be merged
     pair_counts: Counter[tuple[int, int]] = Counter()
     triplet_counts: Counter[tuple[int, int, int]] = Counter()
 
@@ -54,7 +41,6 @@ def mine_candidate_tokens(
         for i in range(len(ids) - 2):
             triplet_counts[(ids[i], ids[i + 1], ids[i + 2])] += 1
 
-    # Score candidates: frequency * (num_tokens - 1) = tokenization gain
     candidates: list[tuple[str, int]] = []
 
     for (a, b), freq in pair_counts.items():
@@ -62,9 +48,8 @@ def mine_candidate_tokens(
             token_a = id_to_token.get(a, "")
             token_b = id_to_token.get(b, "")
             merged = token_a + token_b
-            # Only consider if the merged form isn't already a single token
             if hf_tok.token_to_id(merged) is None:
-                gain = freq * 1  # Merging 2 tokens into 1 saves 1 token per occurrence
+                gain = freq * 1
                 candidates.append((merged, gain))
 
     for (a, b, c), freq in triplet_counts.items():
@@ -74,7 +59,7 @@ def mine_candidate_tokens(
             token_c = id_to_token.get(c, "")
             merged = token_a + token_b + token_c
             if hf_tok.token_to_id(merged) is None:
-                gain = freq * 2  # Merging 3 tokens into 1 saves 2 tokens per occurrence
+                gain = freq * 2
                 candidates.append((merged, gain))
 
     seen = set()
@@ -90,7 +75,6 @@ def mine_candidate_tokens(
 
 
 def measure_tokenization_stats(tokenizer: Tokenizer, texts: list[str]) -> dict[str, float]:
-    """Measure tokenization statistics on a list of texts."""
     total_chars = 0
     total_tokens = 0
     for text in texts:
@@ -110,7 +94,6 @@ def compute_tokenization_gain(
     extended_tokenizer: Tokenizer,
     heldout_texts: list[str],
 ) -> dict[str, float]:
-    """Compute tokenization gains and regressions on held-out texts."""
     orig_stats = measure_tokenization_stats(original_tokenizer, heldout_texts)
     ext_stats = measure_tokenization_stats(extended_tokenizer, heldout_texts)
 
@@ -132,7 +115,6 @@ def extend_tokenizer(
     new_tokens: list[str],
     output_path: str | Path,
 ) -> Tokenizer:
-    """Extend a tokenizer with new tokens, preserving all existing IDs."""
 
     hf_tok = tokenizer._tokenizer
     vocab = hf_tok.get_vocab(with_added_tokens=True)
@@ -141,8 +123,6 @@ def extend_tokenizer(
         if token in vocab:
             raise ValueError(f"Token {token!r} already exists in vocabulary")
 
-    # Add tokens using the HF tokenizer's add_tokens method
-    # This preserves all existing token IDs and adds new ones at the end
     num_added = hf_tok.add_tokens(new_tokens)
     if num_added != len(new_tokens):
         raise RuntimeError(f"Expected to add {len(new_tokens)} tokens, added {num_added}")
@@ -155,10 +135,7 @@ def extend_tokenizer(
 
 
 def decompose_token(tokenizer: Tokenizer, token: str) -> list[int]:
-    """Decompose a token string into its subtoken IDs under the original tokenizer."""
     ids = tokenizer.encode(token, eos=False)
-    # Filter out any IDs that exceed the tokenizer's vocab size
-    # This can happen with HF tokenizers that have byte fallback or special tokens
     max_id = tokenizer.max_token_id
     return [tid for tid in ids if tid <= max_id]
 
@@ -168,7 +145,6 @@ def mean_decomposition_init(
     tokenizer: Tokenizer,
     new_tokens: list[str],
 ) -> torch.Tensor:
-    """Initialize new embedding rows from mean decomposition under original tokenizer."""
     hidden_size = original_embeddings.shape[1]
     new_rows = torch.zeros(len(new_tokens), hidden_size, dtype=original_embeddings.dtype)
 
@@ -177,7 +153,6 @@ def mean_decomposition_init(
         if subtoken_ids:
             new_rows[i] = original_embeddings[subtoken_ids].mean(dim=0)
         else:
-            # Fallback: global mean of all embeddings
             new_rows[i] = original_embeddings.mean(dim=0)
 
     return new_rows
@@ -190,7 +165,6 @@ def grow_embeddings(
     new_tokens: list[str],
     embedding_attr: str = "model.language_model.embed_tokens",
 ) -> torch.nn.Module:
-    """Grow the model's token embedding table for new tokens."""
     embed_module = model
     for part in embedding_attr.split("."):
         embed_module = getattr(embed_module, part)
@@ -198,7 +172,6 @@ def grow_embeddings(
     if not isinstance(embed_module, torch.nn.Embedding):
         raise TypeError(f"{embedding_attr} is not an nn.Embedding")
 
-    # Use the model's actual embedding size as the old vocab size
     old_vocab_size = embed_module.weight.shape[0]
     new_vocab_size = extended_tokenizer.vocab_size
 
@@ -214,7 +187,6 @@ def grow_embeddings(
     device = embed_module.weight.device
     dtype = embed_module.weight.dtype
 
-    # Check if lm_head is tied to embed_tokens BEFORE we replace the weight
     lm_head_tied = hasattr(model, "lm_head") and model.lm_head.weight is embed_module.weight
 
     new_weight = torch.empty(new_vocab_size, hidden_size, device=device, dtype=dtype)
@@ -227,13 +199,10 @@ def grow_embeddings(
 
     embed_module.weight = torch.nn.Parameter(new_weight)
 
-    # Update the tied lm_head if it shares the same weight
     if lm_head_tied:
-        # lm_head was tied, update it to point to the new embedding weight
         model.lm_head.weight = embed_module.weight
         model.lm_head.out_features = new_vocab_size
     elif hasattr(model, "lm_head"):
-        # Not tied but separate - need to grow it too
         lm_head = model.lm_head
         new_lm_weight = torch.empty(new_vocab_size, hidden_size, device=device, dtype=dtype)
         with torch.no_grad():
@@ -255,11 +224,6 @@ def export_extended_checkpoint(
     config: TextConfig | None = None,
     dtype_override: str | None = None,
 ) -> dict:
-    """Export a model with extended tokenizer as a matched tokenizer/checkpoint pair.
-
-    This saves the model weights and tokenizer together so they can be reloaded
-    as a coherent unit.
-    """
     from .checkpoint import save_hf_checkpoint
 
     output_dir = Path(output_dir)
@@ -288,7 +252,6 @@ def load_extended_checkpoint(
     config: TextConfig | None = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.nn.Module, Tokenizer]:
-    """Load a checkpoint with its matched extended tokenizer."""
     from .checkpoint import import_config, load_hf_checkpoint
     from .tokenizer import Tokenizer
 
@@ -318,19 +281,16 @@ def verify_round_trip(
     test_texts: list[str],
     tolerance: float = 1e-5,
 ) -> dict[str, bool]:
-    """Verify encode/decode and embedding-growth round trip."""
     results = {}
 
-    # 1. Original token IDs preserved
     orig_vocab = original_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
     ext_vocab = extended_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
     results["original_token_ids_preserved"] = all(
         ext_vocab.get(tok) == tid for tok, tid in orig_vocab.items()
     )
 
-    # 2. Encode/decode consistency for original vocabulary texts
     encode_decode_ok = True
-    for text in test_texts[:10]:  # Sample
+    for text in test_texts[:10]:
         orig_ids = original_tokenizer.encode(text, eos=False)
         ext_ids = extended_tokenizer.encode(text, eos=False)
         if orig_ids != ext_ids:
@@ -341,7 +301,6 @@ def verify_round_trip(
             break
     results["encode_decode_consistency"] = encode_decode_ok
 
-    # 3. New tokens encode to new IDs and decode back
     new_token_ids = set(ext_vocab.values()) - set(orig_vocab.values())
     new_token_decode_ok = True
     for token, tid in ext_vocab.items():
@@ -352,7 +311,6 @@ def verify_round_trip(
                 break
     results["new_token_encode_decode"] = new_token_decode_ok
 
-    # 4. Original embedding rows preserved
     orig_embed = original_model.model.language_model.embed_tokens.weight.data
     ext_embed = extended_model.model.language_model.embed_tokens.weight.data
     orig_vocab_size = original_tokenizer.vocab_size
@@ -360,7 +318,6 @@ def verify_round_trip(
         orig_embed, ext_embed[:orig_vocab_size], atol=tolerance
     )
 
-    # 5. New embedding rows match mean decomposition
     new_tokens = [tok for tok, tid in ext_vocab.items() if tid >= orig_vocab_size]
     expected_new_rows = mean_decomposition_init(orig_embed, original_tokenizer, new_tokens)
     actual_new_rows = ext_embed[orig_vocab_size:]
@@ -370,12 +327,10 @@ def verify_round_trip(
         atol=tolerance,
     )
 
-    # 6. Tied lm_head preserved
     results["lm_head_tied"] = (
         extended_model.lm_head.weight is extended_model.model.language_model.embed_tokens.weight
     )
 
-    # 7. Forward pass consistency on original vocabulary texts
     forward_ok = True
     original_model.eval()
     extended_model.eval()
@@ -385,7 +340,6 @@ def verify_round_trip(
             input_ids = torch.tensor([ids], dtype=torch.long)
             orig_logits, _ = original_model(input_ids)
             ext_logits, _ = extended_model(input_ids)
-            # Compare only on original vocab logits
             if not torch.allclose(
                 orig_logits[..., :orig_vocab_size],
                 ext_logits[..., :orig_vocab_size],

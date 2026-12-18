@@ -1,26 +1,3 @@
-"""Read, write and *verify* checkpoints in the reference layout.
-
-Three jobs, in order of importance:
-
-1. **Verification.** ``remote_spec`` reconstructs a published checkpoint's weight
-   specification — every tensor name, shape and storage dtype — using only HTTP
-   range requests against the safetensors headers. That is a few hundred KB
-   instead of several GB, and it is the ground truth this implementation is
-   checked against. ``compare_specs`` then reports missing, extra, mis-shaped
-   and mis-typed keys, plus the total stored byte count.
-
-2. **Export.** ``save_hf_checkpoint`` writes a trained model back out in the
-   reference's own layout: sharded ``safetensors`` plus a
-   ``model.safetensors.index.json``, ``config.json`` and
-   ``generation_config.json``.
-
-3. **Import.** ``load_hf_checkpoint`` pulls a published checkpoint into this
-   implementation.
-
-The reference stores each linear-attention layer's ``A_log`` and gated norm in
-float32 and the remaining tensors in bfloat16. Export can preserve the tensors'
-native dtypes or apply the reference storage policy.
-"""
 
 from __future__ import annotations
 
@@ -39,26 +16,23 @@ from . import safetensors_io as st_io
 from .config import REFERENCE_REPO, REFERENCE_REVISION, ModelConfig
 from .safetensors_io import nbytes_of
 
-# The two float32 tensors per linear-attention layer in the reference checkpoint.
 FP32_KEY_PATTERNS: tuple[str, ...] = (
     r"\.linear_attn\.A_log$",
     r"\.linear_attn\.norm\.weight$",
 )
 STORAGE_DTYPE = "BF16"
-DEFAULT_SHARD_BYTES = 5 * 2**30  # Hugging Face's default shard budget
+DEFAULT_SHARD_BYTES = 5 * 2**30
 
 HF_RESOLVE = "https://huggingface.co/{repo}/resolve/{revision}/{path}"
 HF_API_MODEL = "https://huggingface.co/api/models/{repo}/revision/{revision}"
 
 
 def ordinal_dtype(name: str) -> str:
-    """Storage dtype for one parameter name."""
     return "F32" if any(re.search(p, name) for p in FP32_KEY_PATTERNS) else STORAGE_DTYPE
 
 
 @dataclass(frozen=True)
 class ReferenceFingerprint:
-    """Recorded shape of the published checkpoint."""
 
     repo: str
     revision: str
@@ -122,15 +96,6 @@ class SpecReport:
 
 
 def tied_alias_names(model: nn.Module) -> dict[str, str]:
-    """Names of parameters that alias another parameter.
-
-    ``state_dict()`` returns *detached* tensors, so identity must be read from
-    ``named_parameters()`` — and with ``remove_duplicate=False``, because the
-    default hides every alias after the first. Comparing ``id()`` on state_dict
-    entries never matches and would silently export a tied ``lm_head`` a second
-    time, adding well over a gigabyte to the file. The trunk name wins; the
-    ``lm_head`` alias is reconstructed from the embedding on load.
-    """
     groups: dict[int, list[str]] = {}
     for name, param in model.named_parameters(remove_duplicate=False):
         groups.setdefault(id(param), []).append(name)
@@ -148,11 +113,6 @@ def model_spec(
     drop_tied: bool = True,
     dtype_override: str | None = None,
 ) -> dict[str, tuple[str, tuple[int, ...]]]:
-    """Storage spec of a built model: {name: (safetensors dtype, shape)}.
-
-    Tied parameters are dropped, because the reference stores a tied ``lm_head``
-    zero times — it is reconstructed from the embedding on load.
-    """
     skip = tied_alias_names(model) if drop_tied else {}
     spec: dict[str, tuple[str, tuple[int, ...]]] = {}
     for name, tensor in model.state_dict().items():
@@ -169,7 +129,6 @@ def model_spec(
 def spec_digest(
     spec: dict[str, tuple[str, tuple[int, ...]]], total_bytes: int | None = None
 ) -> str:
-    """Stable SHA-256 over a weight spec."""
     import hashlib
 
     lines = [
@@ -184,7 +143,6 @@ def spec_digest(
 def verify_offline(
     model: nn.Module, fingerprint: ReferenceFingerprint = REFERENCE_SPEC
 ) -> SpecReport:
-    """Check a built model against the recorded fingerprint, with no network use."""
     spec = model_spec(model)
     total = sum(nbytes_of(dtype, shape) for dtype, shape in spec.values())
     digest = spec_digest(spec, total)
@@ -201,7 +159,6 @@ def verify_offline(
 
 
 def index_spec(index: dict, headers: dict[str, dict]) -> dict[str, tuple[str, tuple[int, ...]]]:
-    """Combine a ``weight_map`` with per-shard headers into one flat spec."""
     spec: dict[str, tuple[str, tuple[int, ...]]] = {}
     for name, shard in index["weight_map"].items():
         key = shard.replace(".safetensors", "")
@@ -245,7 +202,6 @@ def compare_specs(
     return report
 
 
-# HTTP helpers (stdlib only)
 
 
 def _http(url: str, start: int | None = None, end: int | None = None, timeout: int = 60) -> bytes:
@@ -266,12 +222,10 @@ def _http(url: str, start: int | None = None, end: int | None = None, timeout: i
 
 
 def fetch_safetensors_header(url: str) -> dict:
-    """Read a remote safetensors header over two range requests."""
     (length,) = struct.unpack("<Q", _http(url, 0, 7))
     if not 0 < length <= st_io.MAX_HEADER_BYTES:
         raise ValueError(f"{url}: implausible header length {length}")
     raw = _http(url, 8, 8 + length - 1)
-    # the header is space-padded to an 8-byte boundary; json tolerates it
     header = json.loads(raw.decode("utf-8"))
     header.pop("__metadata__", None)
     return header
@@ -293,7 +247,6 @@ def download_file(
     repo: str = REFERENCE_REPO,
     revision: str = REFERENCE_REVISION,
 ) -> Path:
-    """Stream one repository file to disk, skipping the work if it is already there."""
     dest = Path(dest)
     if dest.exists() and dest.stat().st_size > 0:
         return dest
@@ -324,7 +277,6 @@ def remote_spec(
     revision: str = REFERENCE_REVISION,
     cache_dir: str | Path | None = None,
 ) -> RemoteSpec:
-    """Reconstruct a shipped weight spec without downloading the weights."""
     cache = Path(cache_dir) if cache_dir else Path.home() / ".cache" / "cafezin-lm" / "hf-spec"
     cache.mkdir(parents=True, exist_ok=True)
     tag = repo.replace("/", "__") + "@" + revision.replace("/", "_")
@@ -402,7 +354,6 @@ def _cast(tensor: torch.Tensor, st_dtype: str) -> torch.Tensor:
 def plan_shards(
     spec: dict[str, tuple[str, tuple[int, ...]]], max_shard_bytes: int
 ) -> list[list[str]]:
-    """Greedy fill of shards in sorted key order — deterministic for a given spec."""
     shards: list[list[str]] = []
     current: list[str] = []
     current_bytes = 0
@@ -428,7 +379,6 @@ def save_hf_checkpoint(
     generation_config: dict | None = None,
     dtype_override: str | None = None,
 ) -> dict:
-    """Write `model` in the reference checkpoint's layout. Returns a manifest."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     cfg = cfg or model.cfg  # type: ignore[attr-defined]
@@ -479,7 +429,6 @@ def save_hf_checkpoint(
 
 
 def read_hf_state(src: str | Path) -> tuple[dict[str, torch.Tensor], dict | None]:
-    """Load every tensor in a checkpoint directory (or a single safetensors file)."""
     src = Path(src)
     if src.is_file():
         return st_io.load_file(src), None
@@ -509,7 +458,6 @@ def read_hf_state(src: str | Path) -> tuple[dict[str, torch.Tensor], dict | None
 def load_hf_checkpoint(
     model: nn.Module, src: str | Path, strict: bool = True, *, assign: bool = False
 ) -> dict[str, torch.Tensor]:
-    """Validate a checkpoint before loading it and preserve tied parameters."""
     state, _ = read_hf_state(src)
     aliases = tied_alias_names(model)
     for alias, original in aliases.items():
@@ -552,7 +500,6 @@ ASSET_FILES = (
 
 
 def checkpoint_assets(directory: str | Path) -> dict[str, bytes]:
-    """Copy known tokenizer and processor assets from a checkpoint or corpus."""
     directory = Path(directory)
     return {
         name: (directory / name).read_bytes()
@@ -562,12 +509,10 @@ def checkpoint_assets(directory: str | Path) -> dict[str, bytes]:
 
 
 def import_config(src_dir: str | Path) -> ModelConfig:
-    """Read ``config.json`` out of a checkpoint directory."""
     return ModelConfig.load_json(Path(src_dir) / "config.json")
 
 
 def shard_layout(index: dict) -> dict[str, int]:
-    """Human summary of an index: shard -> tensor count."""
     counts: dict[str, int] = {}
     for shard in index["weight_map"].values():
         counts[shard] = counts.get(shard, 0) + 1

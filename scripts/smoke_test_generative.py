@@ -1,9 +1,4 @@
 #!/usr/bin/env python
-"""Smoke test for generative evaluation using tiny model fixtures.
-
-This script creates minimal model checkpoints and runs the generative
-evaluation pipeline to verify it works end-to-end.
-"""
 
 from __future__ import annotations
 
@@ -30,7 +25,6 @@ from scripts.eval_generative_br import run_generative_evaluation, GenerationConf
 
 
 def create_test_tokenizer(tmpdir: Path) -> Path:
-    """Create a minimal test tokenizer with Portuguese vocabulary."""
     tok = HFTokenizer(BPE(unk_token="[UNK]"))
     tok.pre_tokenizer = Whitespace()
     trainer = BpeTrainer(vocab_size=500, special_tokens=["[UNK]", "[EOS]", "[PAD]"])
@@ -53,7 +47,6 @@ def create_test_tokenizer(tmpdir: Path) -> Path:
 
 
 def create_test_model(tokenizer_path: Path, model_path: Path, seed: int = 42) -> None:
-    """Create a tiny test model checkpoint."""
     from cafezin_lm import Tokenizer
     
     tokenizer = Tokenizer(str(tokenizer_path))
@@ -64,7 +57,6 @@ def create_test_model(tokenizer_path: Path, model_path: Path, seed: int = 42) ->
 
 
 def create_test_candidate(tokenizer_path: Path, model_path: Path, seed: int = 123) -> None:
-    """Create a slightly different candidate model (different seed)."""
     from cafezin_lm import Tokenizer
     
     tokenizer = Tokenizer(str(tokenizer_path))
@@ -105,7 +97,7 @@ def run_smoke_test() -> bool:
         generation_config = GenerationConfig(
             temperature=0.7,
             top_p=0.9,
-            max_tokens=128  # Shorter for smoke test
+            max_tokens=128
         )
         
         try:
@@ -118,9 +110,9 @@ def run_smoke_test() -> bool:
                 output_dir=output_dir,
                 judge_model="heuristic",
                 generation_config=generation_config,
-                device="cpu",  # Use CPU for smoke test
+                device="cpu",
                 config_name="tiny",
-                limit=3  # Only first 3 prompts
+                limit=3
             )
             
             print("\n5. Checking results...")

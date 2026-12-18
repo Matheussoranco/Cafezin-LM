@@ -1,12 +1,3 @@
-"""Training loop: AdamW, cosine decay with warm-up, gradient checkpointing.
-
-Designed to be reproducible from a seed and resumable from a sharded
-checkpoint. The MTP head (when present) is trained with an auxiliary
-cross-entropy loss against targets shifted by two positions.
-
-No external trainers: ~300 lines of standard PyTorch so the exact behaviour is
-auditable and the checkpoint layout is explicit.
-"""
 
 from __future__ import annotations
 
@@ -349,7 +340,6 @@ def train(
 
 
 def train_from_config(config_path: str | Path) -> Path:
-    """Load both configs from a single JSON (convenience for scripts)."""
     data = json.loads(Path(config_path).read_text(encoding="utf-8"))
     model_cfg = ModelConfig.from_dict(data["model"])
     train_cfg = TrainConfig.from_dict(data["train"])

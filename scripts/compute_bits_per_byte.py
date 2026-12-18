@@ -1,20 +1,4 @@
 #!/usr/bin/env python
-"""Compute bits-per-UTF-8-byte metric for Portuguese text.
-
-This script computes the bits-per-UTF-8-byte metric as specified in the
-acceptance criteria. It uses loglikelihood_rolling to compute per-token
-perplexity, then converts to bits per UTF-8 byte.
-
-The metric is computed as:
-    bits_per_utf8_byte = (log_perplexity * log2(e)) / avg_utf8_bytes_per_token
-
-Where:
-- log_perplexity is the natural log of perplexity from loglikelihood_rolling
-- avg_utf8_bytes_per_token is computed from the tokenizer on the evaluation corpus
-
-This accounts for the fact that Portuguese tokens may encode different numbers
-of UTF-8 bytes, making the metric comparable across tokenizers.
-"""
 
 from __future__ import annotations
 
@@ -46,12 +30,10 @@ def load_portuguese_corpus(data_path: str, max_chars: int | None = None) -> str:
 
 
 def compute_utf8_bytes_per_token(tokenizer: Tokenizer, text: str) -> float:
-    """Compute average UTF-8 bytes per token for the given text."""
     ids = tokenizer.encode(text, eos=False)
     if not ids:
         return 1.0
 
-    # Decode each token individually and measure UTF-8 bytes
     total_bytes = 0
     for token_id in ids:
         token_text = tokenizer.decode([token_id])
@@ -67,7 +49,6 @@ def compute_loglikelihood_rolling(
     max_seq_len: int = 2048,
     device: str = "cuda",
 ) -> float:
-    """Compute log-likelihood rolling perplexity on text."""
     model.eval()
     model.to(device)
 
@@ -85,7 +66,7 @@ def compute_loglikelihood_rolling(
             end = min(start + max_seq_len, input_ids.size(1))
             chunk = input_ids[:, start:end]
 
-            logits, _ = model(chunk[:, :-1])  # Predict next token
+            logits, _ = model(chunk[:, :-1])
             targets = chunk[:, 1:]
 
             log_probs = torch.log_softmax(logits, dim=-1)
@@ -106,16 +87,10 @@ def compute_bits_per_utf8_byte(
     text: str,
     device: str = "cuda",
 ) -> dict[str, float]:
-    """Compute bits-per-UTF-8-byte metric."""
     perplexity = compute_loglikelihood_rolling(model, tokenizer, text, device=device)
 
-    # Get average UTF-8 bytes per token
     avg_bytes_per_token = compute_utf8_bytes_per_token(tokenizer, text)
 
-    # Convert to bits per UTF-8 byte
-    # perplexity = exp(cross_entropy) where cross_entropy is in nats
-    # bits_per_token = cross_entropy * log2(e) = ln(perplexity) * log2(e)
-    # bits_per_utf8_byte = bits_per_token / avg_bytes_per_token
     import math
     bits_per_token = math.log(perplexity) * math.log2(math.e)
     bits_per_utf8_byte = bits_per_token / avg_bytes_per_token

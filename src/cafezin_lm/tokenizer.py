@@ -1,14 +1,3 @@
-"""Vocabulary for the model: a Hugging Face ``tokenizer.json`` wrapper.
-
-The vocabulary has to match the checkpoint's embedding, so training uses the
-reference BPE rather than a re-trained one. A mismatched vocabulary is the
-classic silent failure here — the ids stay in range and the model trains to
-garbage — so the id space is checked when a corpus is prepared and again when
-training starts.
-
-`save` writes the underlying ``tokenizer.json`` verbatim, which is what makes an
-exported checkpoint self-contained.
-"""
 
 from __future__ import annotations
 
@@ -17,17 +6,10 @@ from pathlib import Path
 
 from .config import REFERENCE_REPO, REFERENCE_REVISION
 
-# Tokens that may carry the end-of-text id, tried in order.
 _EOS_CANDIDATES = ("<|endoftext|>", "<|im_end|>", "<eos>", "</s>")
 
 
 class Tokenizer:
-    """Thin wrapper over a Hugging Face ``tokenizer.json``.
-
-    Exposes just what corpus preparation, generation and export need. Special
-    ids are read from the tokenizer where it declares them and otherwise fall
-    back to the caller-supplied value.
-    """
 
     def __init__(self, path: str | Path, eos_token_id: int | None = None) -> None:
         try:
@@ -62,7 +44,6 @@ class Tokenizer:
         return self._tokenizer.decode(list(ids), skip_special_tokens=True)
 
     def save(self, path: str | Path) -> Path:
-        """Copy the tokenizer file next to a corpus or checkpoint."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.resolve() != self.path.resolve():
@@ -77,7 +58,6 @@ class Tokenizer:
         dest: str | Path | None = None,
         **kwargs,
     ) -> Tokenizer:
-        """Download the reference tokenizer (a few MB) and wrap it."""
         from .checkpoint import download_file
 
         if dest is None:

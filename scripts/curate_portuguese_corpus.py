@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""CLI for Portuguese corpus curation with extended tokenizer.
-
-This script demonstrates the full data curation pipeline:
-1. Assemble Portuguese corpus from multiple sources (with fixture for demo)
-2. Filter, deduplicate, and split train/eval
-3. Apply 50/50 -> 90/10 curriculum by token count
-4. Tokenize with extended tokenizer
-5. Record realized token counts and curriculum
-"""
 
 from __future__ import annotations
 
@@ -44,7 +35,6 @@ logger = logging.getLogger(__name__)
 
 
 def create_fixture_corpus() -> tuple[list[str], list[str]]:
-    """Create a small Portuguese/English fixture corpus for demonstration."""
     pt_docs = [
         "O café é uma bebida muito popular no Brasil. Os brasileiros consomem café "
         "diariamente, seja no café da manhã ou depois do almoço. Existem muitos tipos "
@@ -134,7 +124,6 @@ def extend_tokenizer_for_portuguese(
     min_frequency: int = 2,
     max_candidates: int = 100,
 ) -> Tokenizer:
-    """Extend tokenizer with Portuguese-specific tokens."""
     logger.info(f"Loading base tokenizer from {base_tokenizer_path}")
     base_tok = Tokenizer(base_tokenizer_path)
 

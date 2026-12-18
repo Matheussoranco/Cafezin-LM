@@ -1,4 +1,3 @@
-"""Portuguese corpus assembly with documented provenance."""
 
 from __future__ import annotations
 
@@ -22,7 +21,6 @@ def _utcnow_iso() -> str:
 
 @dataclass(frozen=True)
 class CorpusSource:
-    """Specification for a corpus source."""
 
     name: str
     """Human-readable name (e.g., 'mc4-pt', 'oscar-pt', 'br-common-crawl', 'pt-wikipedia')."""
@@ -57,7 +55,6 @@ class CorpusSource:
     """Whether to trust remote code when loading."""
 
     def provenance_dict(self) -> dict:
-        """Return dict suitable for provenance recording."""
         return {
             "name": self.name,
             "hf_dataset_id": self.hf_dataset_id,
@@ -74,7 +71,6 @@ class CorpusSource:
 
 @dataclass
 class CorpusProvenance:
-    """Complete provenance record for a curated corpus."""
 
     corpus_name: str
     created_at: str = field(default_factory=_utcnow_iso)
@@ -91,11 +87,9 @@ class CorpusProvenance:
     notes: list[str] = field(default_factory=list)
 
     def add_source(self, source: CorpusSource) -> None:
-        """Add a source to the provenance."""
         self.sources.append(source)
 
     def add_filtering_step(self, step_name: str, docs_before: int, docs_after: int, params: dict | None = None) -> None:
-        """Record a filtering step."""
         self.filtering_steps.append({
             "step": step_name,
             "docs_before": docs_before,
@@ -107,11 +101,9 @@ class CorpusProvenance:
         })
 
     def add_note(self, note: str) -> None:
-        """Add a provenance note."""
         self.notes.append(f"[{_utcnow_iso()}] {note}")
 
     def to_dict(self) -> dict:
-        """Serialize to dictionary."""
         return {
             "corpus_name": self.corpus_name,
             "created_at": self.created_at,
@@ -129,12 +121,10 @@ class CorpusProvenance:
         }
 
     def save(self, path: str | Path) -> None:
-        """Save provenance to JSON file."""
         Path(path).write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
 
     @classmethod
     def load(cls, path: str | Path) -> CorpusProvenance:
-        """Load provenance from JSON file."""
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         prov = cls(corpus_name=data["corpus_name"])
         prov.created_at = data["created_at"]
@@ -153,7 +143,6 @@ class CorpusProvenance:
 
 
 def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource]:
-    """Get default Portuguese corpus sources with documented revisions."""
     return [
         CorpusSource(
             name="mc4-pt",
@@ -162,7 +151,7 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",  # TODO: pin to specific commit when available
+            revision="main",
             max_docs=max_docs,
             trust_remote_code=True,
         ),
@@ -173,7 +162,7 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",  # TODO: pin to specific commit
+            revision="main",
             max_docs=max_docs,
             trust_remote_code=True,
         ),
@@ -184,7 +173,7 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",  # TODO: pin to specific snapshot
+            revision="main",
             br_pt_criteria={
                 "country_code": "BR",
                 "language_score_threshold": 0.9,
@@ -200,7 +189,7 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",  # TODO: pin to specific dump date
+            revision="main",
             br_pt_criteria={
                 "language": "pt",
                 "include_br_variant": True,
@@ -212,15 +201,14 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
 
 
 def multilingual_sources(max_docs: int | None = None) -> list[CorpusSource]:
-    """Get multilingual replay sources (non-Portuguese)."""
     return [
         CorpusSource(
             name="mc4-multilingual",
             hf_dataset_id="mc4",
-            hf_config=None,  # all languages
+            hf_config=None,
             hf_split="train",
             text_field="text",
-            language_filter=None,  # no filter - we'll sample non-PT
+            language_filter=None,
             revision="main",
             max_docs=max_docs,
             trust_remote_code=True,
@@ -244,7 +232,6 @@ def assemble_portuguese_corpus(
     provenance: CorpusProvenance | None = None,
     streaming: bool = True,
 ) -> tuple[Iterator[str], CorpusProvenance]:
-    """Assemble Portuguese corpus from multiple sources."""
     from datasets import load_dataset
 
     if sources is None:
@@ -326,7 +313,6 @@ def _matches_br_pt_criteria(row: dict, criteria: dict) -> bool:
         return False
 
     if criteria.get("include_br_variant"):
-        # For Wikipedia, we accept all pt but could filter by region
         pass
 
     return True
@@ -340,7 +326,6 @@ def filter_and_deduplicate(
     deduplicate: bool = True,
     dedup_method: Literal["exact", "minhash"] = "exact",
 ) -> tuple[list[str], CorpusProvenance]:
-    """Filter and deduplicate documents."""
     docs = list(documents)
     provenance.add_filtering_step(
         "initial_load", 0, len(docs), {"total_loaded": len(docs)}
@@ -389,7 +374,6 @@ def split_train_eval(
     eval_fraction: float = 0.01,
     seed: int = 42,
 ) -> tuple[list[str], list[str], CorpusProvenance]:
-    """Split documents into train and eval sets."""
     import random
 
     if not 0 <= eval_fraction <= 0.5:

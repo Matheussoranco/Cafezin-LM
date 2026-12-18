@@ -1,4 +1,3 @@
-"""Tokenizer utilities for corpus preparation and token counting."""
 
 from __future__ import annotations
 
@@ -18,7 +17,6 @@ def _utcnow_iso() -> str:
 
 @dataclass
 class TokenizationReport:
-    """Report of tokenization statistics for a corpus."""
 
     corpus_name: str
     tokenizer_path: str
@@ -39,7 +37,6 @@ class TokenizationReport:
     doc_token_counts: list[int] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        """Serialize to dictionary (excluding per-doc counts for brevity)."""
         return {
             "corpus_name": self.corpus_name,
             "tokenizer_path": self.tokenizer_path,
@@ -60,12 +57,10 @@ class TokenizationReport:
         }
 
     def save(self, path: str | Path) -> None:
-        """Save report to JSON file."""
         Path(path).write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
 
     @classmethod
     def load(cls, path: str | Path) -> TokenizationReport:
-        """Load report from JSON file."""
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls(**data)
 
@@ -76,7 +71,6 @@ def tokenize_corpus(
     corpus_name: str = "corpus",
     eos: bool = True,
 ) -> tuple[list[list[int]], TokenizationReport]:
-    """Tokenize a corpus and generate statistics."""
     tokenized = []
     doc_token_counts = []
     total_chars = 0
@@ -116,7 +110,6 @@ def record_token_counts(
     schedule: "CurriculumSchedule | None" = None,
     tokens_seen: int = 0,
 ) -> tuple[TokenizationReport, TokenizationReport, TokenizationReport]:
-    """Tokenize PT and multilingual corpora separately and record counts."""
     from .curriculum import CurriculumStage
 
     pt_tokenized, pt_report = tokenize_corpus(pt_documents, tokenizer, "portuguese")
@@ -168,7 +161,6 @@ def prepare_curriculum_data(
     output_dir: str | Path,
     curriculum_name: str = "portuguese-curriculum",
 ) -> dict:
-    """Prepare full curriculum data package with train/eval splits and tokenization."""
     import numpy as np
     from cafezin_lm.data import dtype_for_vocab, TOKEN_DTYPES
 
@@ -188,8 +180,6 @@ def prepare_curriculum_data(
     multi_train_report.save(reports_dir / "multi_train_report.json")
     multi_eval_report.save(reports_dir / "multi_eval_report.json")
 
-    # Combine train tokens (curriculum will be applied during training)
-    # For now, we save them separately so the training loop can apply curriculum
     train_tokens = {"pt": pt_train_tokens, "multilingual": multi_train_tokens}
     val_tokens = {"pt": pt_eval_tokens, "multilingual": multi_eval_tokens}
 

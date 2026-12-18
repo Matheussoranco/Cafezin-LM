@@ -1,8 +1,3 @@
-"""Model card template and rendering for Cafezin LM Brazilian Portuguese specialization.
-
-Generates a complete Hugging Face model card from evaluation results,
-training configuration, and provenance metadata.
-"""
 
 from __future__ import annotations
 
@@ -15,7 +10,6 @@ from typing import Any
 
 @dataclass
 class ParentCheckpoint:
-    """Parent checkpoint provenance."""
 
     repo: str = "maritaca-ai/S5-nano"
     revision: str = "fe3a3581c33cb22917770ef1987b7c6e30929425"
@@ -27,7 +21,6 @@ class ParentCheckpoint:
 
 @dataclass
 class DataProvenance:
-    """Training data provenance and curriculum."""
 
     sources: list[dict[str, Any]] = field(default_factory=list)
     curriculum: str = ""
@@ -39,7 +32,6 @@ class DataProvenance:
 
 @dataclass
 class TokenizerChanges:
-    """Tokenizer extension details."""
 
     original_vocab_size: int = 248320
     extended_vocab_size: int = 248320
@@ -55,7 +47,6 @@ class TokenizerChanges:
 
 @dataclass
 class TrainingSettings:
-    """Training hyperparameters and compute."""
 
     seed: int = 42
     seq_len: int = 2048
@@ -84,7 +75,6 @@ class TrainingSettings:
 
 @dataclass
 class EvaluationResults:
-    """Aggregated evaluation results."""
 
     baseline_bits_per_byte: float | None = None
     candidate_bits_per_byte: float | None = None
@@ -101,14 +91,12 @@ class EvaluationResults:
 
 @dataclass
 class Limitations:
-    """Documented limitations."""
 
     items: list[str] = field(default_factory=list)
 
 
 @dataclass
 class ModelCardData:
-    """Complete data for model card rendering."""
 
     model_name: str = "cafezin-lm-br"
     model_version: str = "0.1.0"
@@ -128,8 +116,6 @@ MODEL_CARD_TEMPLATE = Path(__file__).with_name("model_card.md.j2").read_text(enc
 
 
 def render_model_card(data: ModelCardData) -> str:
-    """Render model card from data using Jinja2-style template."""
-    # Simple template rendering without Jinja2 dependency
     template = MODEL_CARD_TEMPLATE
 
     ctx = {
@@ -151,16 +137,13 @@ def render_model_card(data: ModelCardData) -> str:
             parts = var_path.split(".")
             val = ctx
             for part in parts:
-                # Handle array indexing like [0]
                 if "[" in part and "]" in part:
                     key = part[: part.index("[")]
                     idx_str = part[part.index("[") + 1 : part.index("]")]
-                    # Only treat as index if it's a valid integer
                     try:
                         idx = int(idx_str)
                         val = val[key][idx]
                     except ValueError:
-                        # It's a format specifier like :30, not an index - skip
                         val = getattr(val, part) if hasattr(val, part) else val.get(part, "")
                 else:
                     val = getattr(val, part) if hasattr(val, part) else val.get(part, "")
@@ -174,12 +157,8 @@ def render_model_card(data: ModelCardData) -> str:
         except (AttributeError, KeyError, IndexError, TypeError):
             return f"{{{{{var_path}}}}}"
 
-    # Replace {{ var }} patterns (but not {var:format} format specifiers)
-    # Use a more precise pattern that doesn't match format specifiers
     template = re.sub(r"\{\{\s*([^}]+?)\s*\}\}", replace_var, template)
 
-    # Handle conditionals {% if ... %} ... {% endif %} - simple approach
-    # This is a minimal implementation; for production use Jinja2
 
     return template
 
@@ -192,7 +171,6 @@ def load_evaluation_results(
     tokenizer_extension_output: str | Path | None = None,
     data_provenance_file: str | Path | None = None,
 ) -> ModelCardData:
-    """Load all evaluation results and build ModelCardData."""
     run_eval_dir = Path(run_eval_output_dir)
     data = ModelCardData()
 
@@ -358,7 +336,6 @@ def load_evaluation_results(
 
 
 def main() -> int:
-    """CLI entry point for model card rendering."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Render Cafezin LM model card")

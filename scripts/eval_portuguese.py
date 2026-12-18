@@ -1,20 +1,4 @@
 #!/usr/bin/env python
-"""Run Portuguese evaluation tasks using lm-evaluation-harness.
-
-This script evaluates Cafezin LM on Portuguese benchmarks including:
-- ASSIN (paraphrase, entailment)
-- ASSIN2 (RTE, STS)
-- FAQUAD-NLI
-- XNLI (Portuguese)
-- XQuAD (Portuguese)
-- Flores-200 (Portuguese translation pairs)
-- Belebele (Portuguese)
-- Perplexity (bits-per-UTF-8-byte) on Portuguese text
-
-Usage:
-    python scripts/eval_portuguese.py --model-path /path/to/checkpoint --output-dir results/
-    python scripts/eval_portuguese.py --model-path /path/to/checkpoint --tasks assin2_rte,faquad_nli --limit 100
-"""
 
 from __future__ import annotations
 
@@ -27,18 +11,15 @@ from pathlib import Path
 from typing import Any
 
 PORTUGUESE_TASKS = {
-    # Core Portuguese benchmarks (from lm-eval main + portuguese_bench)
     "core": [
         "assin_paraphrase",
         "assin_entailment",
         "belebele_por_Latn",
     ],
-    # ASSIN2 tasks (added in lm-eval 0.4.13+)
     "assin2": [
         "assin2_rte",
         "assin2_sts",
     ],
-    # FAQUAD NLI (from eduagarcia fork - may need --include_path)
     "faquad": [
         "faquad_nli",
     ],
@@ -48,7 +29,6 @@ PORTUGUESE_TASKS = {
     "xquad": [
         "xquad_pt",
     ],
-    # Flores-200 Portuguese translation pairs
     "flores": [
         "flores_pt-en",
         "flores_en-pt",
@@ -69,7 +49,6 @@ PORTUGUESE_TASKS = {
 
 
 def get_all_tasks(groups: list[str] | None = None) -> list[str]:
-    """Get all task names from specified groups."""
     if groups is None:
         groups = list(PORTUGUESE_TASKS.keys())
     tasks = []
@@ -113,7 +92,6 @@ def build_lm_eval_command(
 
 
 def build_model_args(model_path: str, extra_args: dict[str, Any] | None = None) -> str:
-    """Build model_args string for lm_eval."""
     args = {
         "pretrained": model_path,
         "trust_remote_code": True,
@@ -125,7 +103,6 @@ def build_model_args(model_path: str, extra_args: dict[str, Any] | None = None) 
 
 
 def run_evaluation(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    """Run the evaluation command."""
     run_env = os.environ.copy()
     if env:
         run_env.update(env)
@@ -142,12 +119,11 @@ def compute_bits_per_utf8_byte(
     device: str = "cuda",
     batch_size: str | int = "auto",
 ) -> dict[str, float]:
-    """Compute bits-per-UTF-8-byte metric on Portuguese text."""
     cmd = [
         "lm_eval",
         "--model", "hf",
         "--model_args", build_model_args(model_path),
-        "--tasks", "wikitext_pt",  # Portuguese Wikitext for perplexity
+        "--tasks", "wikitext_pt",
         "--device", device,
         "--batch_size", str(batch_size),
         "--output_path", str(output_dir / "perplexity"),
@@ -160,16 +136,12 @@ def compute_bits_per_utf8_byte(
         with open(results_file) as f:
             _ = json.load(f)
 
-        # Extract perplexity from results
-        # The metric is typically "word_perplexity" or "byte_perplexity"
-        # Convert to bits per UTF-8 byte
         pass
 
     return {}
 
 
 def parse_results(output_dir: Path) -> dict[str, Any]:
-    """Parse lm_eval results from output directory."""
     results = {}
     for result_file in output_dir.rglob("results_*.json"):
         with open(result_file) as f:

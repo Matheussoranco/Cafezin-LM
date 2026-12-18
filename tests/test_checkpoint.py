@@ -1,4 +1,3 @@
-"""Tests for the Cafezin LM checkpoint I/O and verification."""
 
 import tempfile
 
