@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import shutil
@@ -10,7 +9,6 @@ _EOS_CANDIDATES = ("<|endoftext|>", "<|im_end|>", "<eos>", "</s>")
 
 
 class Tokenizer:
-
     def __init__(self, path: str | Path, eos_token_id: int | None = None) -> None:
         try:
             from tokenizers import Tokenizer as _HFTokenizer

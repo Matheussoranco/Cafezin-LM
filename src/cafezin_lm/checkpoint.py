@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -33,7 +32,6 @@ def ordinal_dtype(name: str) -> str:
 
 @dataclass(frozen=True)
 class ReferenceFingerprint:
-
     repo: str
     revision: str
     tensors: int
@@ -200,8 +198,6 @@ def compare_specs(
         or (expected_total_bytes is not None and report.actual_bytes != expected_total_bytes)
     )
     return report
-
-
 
 
 def _http(url: str, start: int | None = None, end: int | None = None, timeout: int = 60) -> bytes:

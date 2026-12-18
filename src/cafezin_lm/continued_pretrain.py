@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -43,7 +42,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class ContinuedPretrainConfig:
-
     source_repo: str = REFERENCE_REPO
     source_revision: str = REFERENCE_REVISION
     source_cache_dir: str | None = None

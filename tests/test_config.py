@@ -1,4 +1,3 @@
-
 import pytest
 
 from cafezin_lm.config import (

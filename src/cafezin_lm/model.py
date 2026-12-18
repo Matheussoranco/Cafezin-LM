@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -14,7 +13,6 @@ CHUNK_SIZE = 64
 
 
 class RMSNormZeroCentered(nn.Module):
-
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
         self.eps = eps
@@ -26,7 +24,6 @@ class RMSNormZeroCentered(nn.Module):
 
 
 class RMSNorm(nn.Module):
-
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
         self.eps = eps
@@ -38,7 +35,6 @@ class RMSNorm(nn.Module):
 
 
 class RMSNormGated(nn.Module):
-
     def __init__(self, hidden_size: int, eps: float = 1e-6) -> None:
         super().__init__()
         self.weight = nn.Parameter(torch.ones(hidden_size))
@@ -55,7 +51,6 @@ class RMSNormGated(nn.Module):
 
 
 class LayerNorm(nn.Module):
-
     def __init__(self, dim: int, eps: float = 1e-6, zero_centered: bool = False) -> None:
         super().__init__()
         self.eps = eps
@@ -88,7 +83,6 @@ def apply_rotary_pos_emb(
 
 
 class TextRotaryEmbedding(nn.Module):
-
     def __init__(self, cfg: TextConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -130,7 +124,6 @@ class TextRotaryEmbedding(nn.Module):
 
 
 class VisionRotaryEmbedding(nn.Module):
-
     def __init__(self, cfg: VisionConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -307,7 +300,6 @@ def recurrent_gated_delta_rule(
 
 
 class GatedDeltaNet(nn.Module):
-
     def __init__(self, cfg: TextConfig, layer_idx: int) -> None:
         super().__init__()
         self.hidden_size = cfg.hidden_size
@@ -412,7 +404,6 @@ class GatedDeltaNet(nn.Module):
 
 
 class Attention(nn.Module):
-
     def __init__(self, cfg: TextConfig, layer_idx: int) -> None:
         super().__init__()
         self.cfg = cfg
@@ -525,7 +516,6 @@ class MLP(nn.Module):
 
 
 class DecoderLayer(nn.Module):
-
     def __init__(self, cfg: TextConfig, layer_idx: int, block_type: str | None = None) -> None:
         super().__init__()
         self.hidden_size = cfg.hidden_size
@@ -567,7 +557,6 @@ class DecoderLayer(nn.Module):
 
 
 class MTP(nn.Module):
-
     def __init__(self, cfg: TextConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -620,7 +609,6 @@ class VisionPatchEmbed(nn.Module):
 
 
 class VisionPatchMerger(nn.Module):
-
     def __init__(self, cfg: VisionConfig) -> None:
         super().__init__()
         self.hidden_size = cfg.hidden_size * cfg.spatial_merge_unit
@@ -833,7 +821,6 @@ class VisionModel(nn.Module):
 
 
 class GenerationCache:
-
     def __init__(self, cfg: ModelConfig, batch_size: int, device: torch.device | str) -> None:
         self.cfg = cfg
         self.batch_size = batch_size
@@ -950,7 +937,6 @@ class TextModel(nn.Module):
 
 
 class Model(nn.Module):
-
     def __init__(self, cfg: ModelConfig) -> None:
         super().__init__()
         self.cfg = cfg
@@ -1009,7 +995,6 @@ class Model(nn.Module):
 
 
 class CafezinLM(nn.Module):
-
     def __init__(self, cfg: ModelConfig | None = None) -> None:
         super().__init__()
         self.cfg = cfg or ModelConfig()
@@ -1244,14 +1229,7 @@ def parameter_count_estimate_full(cfg: ModelConfig) -> int:
     ) * text.mtp_num_hidden_layers
     vh, vinter = vision.hidden_size, vision.intermediate_size
     patch = vision.in_channels * vision.temporal_patch_size * vision.patch_size**2 * vh + vh
-    block = (
-        4 * vh * vh
-        + 4 * vh
-        + 2 * vh * vinter
-        + vh
-        + vinter
-        + 4 * vh
-    )
+    block = 4 * vh * vh + 4 * vh + 2 * vh * vinter + vh + vinter + 4 * vh
     merge = vision.spatial_merge_unit * vh
     merger = (
         merge * merge + merge + vision.out_hidden_size * merge + vision.out_hidden_size + 2 * vh

@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -185,7 +184,6 @@ def prepare(
 
 
 class TokenDataset:
-
     def __init__(self, bin_path: str | Path, dtype: str = "uint32") -> None:
         if np is None:
             raise ImportError(

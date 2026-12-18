@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -10,7 +9,6 @@ from typing import Any
 
 @dataclass
 class ParentCheckpoint:
-
     repo: str = "maritaca-ai/S5-nano"
     revision: str = "fe3a3581c33cb22917770ef1987b7c6e30929425"
     model_type: str = "Qwen3_5ForConditionalGeneration"
@@ -21,7 +19,6 @@ class ParentCheckpoint:
 
 @dataclass
 class DataProvenance:
-
     sources: list[dict[str, Any]] = field(default_factory=list)
     curriculum: str = ""
     pt_multilingual_schedule: str = "50/50 → 90/10 by token count (PT/multilingual)"
@@ -32,7 +29,6 @@ class DataProvenance:
 
 @dataclass
 class TokenizerChanges:
-
     original_vocab_size: int = 248320
     extended_vocab_size: int = 248320
     new_tokens_added: int = 0
@@ -47,7 +43,6 @@ class TokenizerChanges:
 
 @dataclass
 class TrainingSettings:
-
     seed: int = 42
     seq_len: int = 2048
     batch_size: int = 1
@@ -75,7 +70,6 @@ class TrainingSettings:
 
 @dataclass
 class EvaluationResults:
-
     baseline_bits_per_byte: float | None = None
     candidate_bits_per_byte: float | None = None
     bits_per_byte_diff: float | None = None
@@ -91,13 +85,11 @@ class EvaluationResults:
 
 @dataclass
 class Limitations:
-
     items: list[str] = field(default_factory=list)
 
 
 @dataclass
 class ModelCardData:
-
     model_name: str = "cafezin-lm-br"
     model_version: str = "0.1.0"
     date: str = field(default_factory=lambda: datetime.now(UTC).strftime("%Y-%m-%d"))
@@ -158,7 +150,6 @@ def render_model_card(data: ModelCardData) -> str:
             return f"{{{{{var_path}}}}}"
 
     template = re.sub(r"\{\{\s*([^}]+?)\s*\}\}", replace_var, template)
-
 
     return template
 

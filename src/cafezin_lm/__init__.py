@@ -1,4 +1,3 @@
-
 from .checkpoint import (
     REFERENCE_SPEC,
     import_config,

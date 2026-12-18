@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -29,7 +28,6 @@ def _check_finite(cfg: object) -> None:
 
 @dataclass
 class TextConfig:
-
     vocab_size: int = 248320
     hidden_size: int = 2560
     intermediate_size: int = 9216
@@ -242,7 +240,6 @@ class TextConfig:
 
 @dataclass
 class VisionConfig:
-
     zero_centered_norm: bool = False
     depth: int = 24
     hidden_size: int = 1024
@@ -343,7 +340,6 @@ class VisionConfig:
 
 @dataclass
 class ModelConfig:
-
     text: TextConfig = field(default_factory=TextConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     image_token_id: int = IMAGE_TOKEN_ID
