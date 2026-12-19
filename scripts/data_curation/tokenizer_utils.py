@@ -1,23 +1,25 @@
-
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from cafezin_lm.tokenizer import Tokenizer
 
+    from .curriculum import CurriculumSchedule
+
+from .curriculum import CurriculumSchedule
+
 
 def _utcnow_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass
 class TokenizationReport:
-
     corpus_name: str
     tokenizer_path: str
     tokenizer_vocab_size: int
@@ -57,7 +59,9 @@ class TokenizationReport:
         }
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+        Path(path).write_text(
+            json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
     @classmethod
     def load(cls, path: str | Path) -> TokenizationReport:
@@ -67,7 +71,7 @@ class TokenizationReport:
 
 def tokenize_corpus(
     documents: list[str],
-    tokenizer: "Tokenizer",
+    tokenizer: Tokenizer,
     corpus_name: str = "corpus",
     eos: bool = True,
 ) -> tuple[list[list[int]], TokenizationReport]:
@@ -106,17 +110,18 @@ def tokenize_corpus(
 def record_token_counts(
     pt_documents: list[str],
     multilingual_documents: list[str],
-    tokenizer: "Tokenizer",
-    schedule: "CurriculumSchedule | None" = None,
+    tokenizer: Tokenizer,
+    schedule: CurriculumSchedule | None = None,
     tokens_seen: int = 0,
 ) -> tuple[TokenizationReport, TokenizationReport, TokenizationReport]:
-    from .curriculum import CurriculumStage
 
     pt_tokenized, pt_report = tokenize_corpus(pt_documents, tokenizer, "portuguese")
     pt_report.pt_tokens = pt_report.total_tokens
     pt_report.pt_ratio = 1.0
 
-    multi_tokenized, multi_report = tokenize_corpus(multilingual_documents, tokenizer, "multilingual")
+    multi_tokenized, multi_report = tokenize_corpus(
+        multilingual_documents, tokenizer, "multilingual"
+    )
     multi_report.multilingual_tokens = multi_report.total_tokens
     multi_report.pt_ratio = 0.0
 
@@ -140,7 +145,9 @@ def record_token_counts(
         chars_per_token=total_chars / max(1, total_tokens),
         tokens_per_char=total_tokens / max(1, total_chars),
         avg_doc_tokens=total_tokens / max(1, total_docs),
-        min_doc_tokens=min(pt_report.min_doc_tokens, multi_report.min_doc_tokens) if pt_report.min_doc_tokens and multi_report.min_doc_tokens else 0,
+        min_doc_tokens=min(pt_report.min_doc_tokens, multi_report.min_doc_tokens)
+        if pt_report.min_doc_tokens and multi_report.min_doc_tokens
+        else 0,
         max_doc_tokens=max(pt_report.max_doc_tokens, multi_report.max_doc_tokens),
         pt_tokens=pt_report.total_tokens,
         multilingual_tokens=multi_report.total_tokens,
@@ -156,13 +163,14 @@ def prepare_curriculum_data(
     pt_eval_docs: list[str],
     multi_train_docs: list[str],
     multi_eval_docs: list[str],
-    tokenizer: "Tokenizer",
-    schedule: "CurriculumSchedule",
+    tokenizer: Tokenizer,
+    schedule: CurriculumSchedule,
     output_dir: str | Path,
     curriculum_name: str = "portuguese-curriculum",
 ) -> dict:
     import numpy as np
-    from cafezin_lm.data import dtype_for_vocab, TOKEN_DTYPES
+
+    from cafezin_lm.data import TOKEN_DTYPES, dtype_for_vocab
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +180,9 @@ def prepare_curriculum_data(
 
     pt_train_tokens, pt_train_report = tokenize_corpus(pt_train_docs, tokenizer, "pt_train")
     pt_eval_tokens, pt_eval_report = tokenize_corpus(pt_eval_docs, tokenizer, "pt_eval")
-    multi_train_tokens, multi_train_report = tokenize_corpus(multi_train_docs, tokenizer, "multi_train")
+    multi_train_tokens, multi_train_report = tokenize_corpus(
+        multi_train_docs, tokenizer, "multi_train"
+    )
     multi_eval_tokens, multi_eval_report = tokenize_corpus(multi_eval_docs, tokenizer, "multi_eval")
 
     pt_train_report.save(reports_dir / "pt_train_report.json")

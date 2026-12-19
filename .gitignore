@@ -31,3 +31,4 @@ bandit_report*.json
 /release_record.json
 /test_model_card.md
 /test_vision_norm_outputs/
+/spec.json

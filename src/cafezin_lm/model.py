@@ -341,10 +341,14 @@ class GatedDeltaNet(nn.Module):
         cache: GenerationCache | None = None,
         delta_rule: Callable | None = None,
     ) -> torch.Tensor:
-        if attention_mask is not None:
-            hidden_states = (hidden_states * attention_mask[:, :, None]).to(hidden_states.dtype)
-
         batch_size, seq_len, _ = hidden_states.shape
+        if attention_mask is not None:
+            mask = attention_mask
+            if mask.shape[-1] > seq_len:
+                # Generation with cache: the mask covers past + current tokens;
+                # only the trailing seq_len positions belong to this step.
+                mask = mask[:, -seq_len:]
+            hidden_states = (hidden_states * mask[:, :, None]).to(hidden_states.dtype)
         delta_rule = delta_rule or chunk_gated_delta_rule
 
         mixed_qkv = self.in_proj_qkv(hidden_states).transpose(1, 2)
@@ -1115,6 +1119,9 @@ class CafezinLM(nn.Module):
         top_p: float | None = 0.95,
         eos_token_id: int | None = None,
         vocab_limit: int | None = None,
+        attention_mask: torch.Tensor | None = None,
+        pixel_values: torch.Tensor | None = None,
+        grid_thw: torch.Tensor | None = None,
     ) -> torch.Tensor:
         self.eval()
         device = next(self.parameters()).device
@@ -1124,7 +1131,16 @@ class CafezinLM(nn.Module):
         cache = GenerationCache(self.cfg, input_ids.size(0), device)
         eos_token_id = eos_token_id if eos_token_id is not None else self.cfg.text.eos_token_id
 
-        logits, _ = self.forward(input_ids, cache=cache, delta_rule=chunk_gated_delta_rule)
+        # Image features are merged during prefill only; decode steps continue
+        # from the cache and need no vision input.
+        logits, _ = self.forward(
+            input_ids,
+            attention_mask=attention_mask,
+            pixel_values=pixel_values,
+            grid_thw=grid_thw,
+            cache=cache,
+            delta_rule=chunk_gated_delta_rule,
+        )
         out = input_ids
         finished = torch.zeros(input_ids.size(0), dtype=torch.bool, device=device)
 
@@ -1156,7 +1172,28 @@ class CafezinLM(nn.Module):
             out = torch.cat([out, next_token], dim=1)
             if finished.all():
                 break
-            logits, _ = self.forward(next_token, cache=cache, delta_rule=recurrent_gated_delta_rule)
+            step_mask = None
+            if attention_mask is not None:
+                n_generated = out.size(1) - input_ids.size(1)
+                if n_generated > 0:
+                    step_mask = torch.cat(
+                        [
+                            attention_mask,
+                            torch.ones(
+                                attention_mask.size(0),
+                                n_generated,
+                                dtype=attention_mask.dtype,
+                                device=attention_mask.device,
+                            ),
+                        ],
+                        dim=1,
+                    )
+            logits, _ = self.forward(
+                next_token,
+                attention_mask=step_mask,
+                cache=cache,
+                delta_rule=recurrent_gated_delta_rule,
+            )
         return out
 
 

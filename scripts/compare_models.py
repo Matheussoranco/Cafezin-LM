@@ -22,12 +22,18 @@ def run_evaluation(
 ) -> dict[str, Any]:
     cmd = [
         "lm_eval",
-        "--model", "hf",
-        "--model_args", f"pretrained={model_path},trust_remote_code=True,dtype=bfloat16",
-        "--tasks", ",".join(tasks),
-        "--device", device,
-        "--batch_size", str(batch_size),
-        "--output_path", str(output_dir),
+        "--model",
+        "hf",
+        "--model_args",
+        f"pretrained={model_path},trust_remote_code=True,dtype=bfloat16",
+        "--tasks",
+        ",".join(tasks),
+        "--device",
+        device,
+        "--batch_size",
+        str(batch_size),
+        "--output_path",
+        str(output_dir),
     ]
 
     if limit is not None:
@@ -100,8 +106,12 @@ def compare_results(
                     "candidate": cand_val,
                     "absolute_diff": diff,
                     "relative_diff": rel_diff,
-                    "improved": diff > threshold if "loss" not in metric.lower() and "perplexity" not in metric.lower() else diff < -threshold,
-                    "regressed": diff < -threshold if "loss" not in metric.lower() and "perplexity" not in metric.lower() else diff > threshold,
+                    "improved": diff > threshold
+                    if "loss" not in metric.lower() and "perplexity" not in metric.lower()
+                    else diff < -threshold,
+                    "regressed": diff < -threshold
+                    if "loss" not in metric.lower() and "perplexity" not in metric.lower()
+                    else diff > threshold,
                 }
 
                 if task_diff[metric]["improved"]:
@@ -117,7 +127,11 @@ def compare_results(
             "metrics": task_diff,
         }
 
-    pt_tasks = [t for t in all_tasks if any(x in t for x in ["pt", "por", "assin", "faquad", "flores_pt", "belebele_por"])]
+    pt_tasks = [
+        t
+        for t in all_tasks
+        if any(x in t for x in ["pt", "por", "assin", "faquad", "flores_pt", "belebele_por"])
+    ]
     other_tasks = [t for t in all_tasks if t not in pt_tasks]
 
     for group_name, group_tasks in [("portuguese", pt_tasks), ("other", other_tasks)]:
@@ -180,8 +194,10 @@ def generate_report(
                 for metric, metrics in data["metrics"].items():
                     status = "↑" if metrics["improved"] else ("↓" if metrics["regressed"] else "→")
                     f.write(
-                        f"- {metric}: {metrics['baseline']:.4f} → {metrics['candidate']:.4f} "
-                        f"({metrics['absolute_diff']:+.4f}, {metrics['relative_diff']:+.1%}) {status}\n"
+                        f"- {metric}: {metrics['baseline']:.4f} → "
+                        f"{metrics['candidate']:.4f} "
+                        f"({metrics['absolute_diff']:+.4f}, "
+                        f"{metrics['relative_diff']:+.1%}) {status}\n"
                     )
                 f.write("\n")
 
@@ -278,7 +294,10 @@ def main() -> int:
     print(f"Report: {output_dir / 'comparison_report.md'}")
 
     summary = comparison["summary"]
-    print(f"\nSummary: {summary['improved']} improved, {summary['regressed']} regressed, {summary['unchanged']} unchanged")
+    print(
+        f"\nSummary: {summary['improved']} improved, "
+        f"{summary['regressed']} regressed, {summary['unchanged']} unchanged"
+    )
 
     return 0
 

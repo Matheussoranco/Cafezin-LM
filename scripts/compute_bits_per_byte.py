@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -34,12 +35,10 @@ def compute_utf8_bytes_per_token(tokenizer: Tokenizer, text: str) -> float:
     if not ids:
         return 1.0
 
-    total_bytes = 0
-    for token_id in ids:
-        token_text = tokenizer.decode([token_id])
-        total_bytes += len(token_text.encode("utf-8"))
-
-    return total_bytes / len(ids)
+    # Measure the corpus's real UTF-8 byte count instead of decoding each
+    # token in isolation: byte-level tokenizers split multi-byte characters
+    # across tokens, and per-token decoding corrupts them into U+FFFD.
+    return len(text.encode("utf-8")) / len(ids)
 
 
 def compute_loglikelihood_rolling(
@@ -60,10 +59,14 @@ def compute_loglikelihood_rolling(
 
     total_log_likelihood = 0.0
     total_tokens = 0
+    n_tokens = input_ids.size(1)
 
     with torch.no_grad():
-        for start in range(0, input_ids.size(1) - 1, max_seq_len):
-            end = min(start + max_seq_len, input_ids.size(1))
+        # Windows overlap by one token so every target is scored exactly once:
+        # window [start, end) predicts positions start+1 .. end-1, and the last
+        # token of each window becomes context for the next one.
+        for start in range(0, n_tokens - 1, max_seq_len):
+            end = min(start + max_seq_len + 1, n_tokens)
             chunk = input_ids[:, start:end]
 
             logits, _ = model(chunk[:, :-1])
@@ -91,7 +94,6 @@ def compute_bits_per_utf8_byte(
 
     avg_bytes_per_token = compute_utf8_bytes_per_token(tokenizer, text)
 
-    import math
     bits_per_token = math.log(perplexity) * math.log2(math.e)
     bits_per_utf8_byte = bits_per_token / avg_bytes_per_token
 
@@ -123,6 +125,7 @@ def main() -> int:
         cfg = tiny_config()
     else:
         from cafezin_lm import base_config
+
         cfg = base_config()
 
     model = build_model(cfg)

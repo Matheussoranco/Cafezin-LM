@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+from cafezin_lm import Tokenizer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from compute_bits_per_byte import load_portuguese_corpus
 
 PORTUGUESE_TASKS = {
     "core": [
@@ -71,12 +78,18 @@ def build_lm_eval_command(
 ) -> list[str]:
     cmd = [
         "lm_eval",
-        "--model", "hf",
-        "--model_args", build_model_args(model_path, model_args),
-        "--tasks", ",".join(tasks),
-        "--device", device,
-        "--batch_size", str(batch_size),
-        "--output_path", str(output_dir),
+        "--model",
+        "hf",
+        "--model_args",
+        build_model_args(model_path, model_args),
+        "--tasks",
+        ",".join(tasks),
+        "--device",
+        device,
+        "--batch_size",
+        str(batch_size),
+        "--output_path",
+        str(output_dir),
     ]
 
     if limit is not None:
@@ -102,7 +115,9 @@ def build_model_args(model_path: str, extra_args: dict[str, Any] | None = None) 
     return ",".join(f"{k}={v}" for k, v in args.items())
 
 
-def run_evaluation(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def run_evaluation(
+    cmd: list[str], env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     run_env = os.environ.copy()
     if env:
         run_env.update(env)
@@ -112,33 +127,82 @@ def run_evaluation(cmd: list[str], env: dict[str, str] | None = None) -> subproc
     return result
 
 
+def extract_perplexity(results: dict[str, Any]) -> float | None:
+    """Find the perplexity metric in lm_eval results, task-agnostically."""
+    for task_metrics in results.get("results", {}).values():
+        if not isinstance(task_metrics, dict):
+            continue
+        for key, value in task_metrics.items():
+            if "perplexity" in key.lower() and isinstance(value, (int, float)):
+                return float(value)
+    return None
+
+
 def compute_bits_per_utf8_byte(
     model_path: str,
     data_path: str,
     output_dir: Path,
     device: str = "cuda",
     batch_size: str | int = "auto",
+    tokenizer_path: str | None = None,
 ) -> dict[str, float]:
+    """Bits-per-UTF-8-byte: perplexity via lm_eval + byte normalization.
+
+    lm_eval supplies the perplexity on wikitext_pt; the UTF-8 byte count comes
+    from the local corpus at data_path tokenized with the model's tokenizer.
+    """
     cmd = [
         "lm_eval",
-        "--model", "hf",
-        "--model_args", build_model_args(model_path),
-        "--tasks", "wikitext_pt",
-        "--device", device,
-        "--batch_size", str(batch_size),
-        "--output_path", str(output_dir / "perplexity"),
+        "--model",
+        "hf",
+        "--model_args",
+        build_model_args(model_path),
+        "--tasks",
+        "wikitext_pt",
+        "--device",
+        device,
+        "--batch_size",
+        str(batch_size),
+        "--output_path",
+        str(output_dir / "perplexity"),
     ]
 
-    _ = run_evaluation(cmd)
+    result = run_evaluation(cmd)
+    if result.returncode != 0:
+        raise RuntimeError(f"lm_eval perplexity run failed with return code {result.returncode}")
 
     results_file = output_dir / "perplexity" / "results.json"
-    if results_file.exists():
-        with open(results_file) as f:
-            _ = json.load(f)
+    if not results_file.exists():
+        raise FileNotFoundError(f"lm_eval results not found: {results_file}")
+    perplexity = extract_perplexity(json.loads(results_file.read_text(encoding="utf-8")))
+    if perplexity is None:
+        raise ValueError(f"no perplexity metric found in {results_file}")
 
-        pass
+    if tokenizer_path is None:
+        candidate = Path(model_path) / "tokenizer.json"
+        if not candidate.exists():
+            raise FileNotFoundError(
+                f"tokenizer.json not found next to the model ({model_path}); pass --tokenizer-path"
+            )
+        tokenizer_path = str(candidate)
 
-    return {}
+    tokenizer = Tokenizer(tokenizer_path)
+    text = load_portuguese_corpus(data_path)
+    ids = tokenizer.encode(text, eos=False)
+    if not ids:
+        raise ValueError(f"corpus at {data_path} produced no tokens")
+
+    avg_bytes_per_token = len(text.encode("utf-8")) / len(ids)
+    bits_per_token = math.log(perplexity) * math.log2(math.e)
+    metrics = {
+        "perplexity": perplexity,
+        "avg_utf8_bytes_per_token": avg_bytes_per_token,
+        "bits_per_token": bits_per_token,
+        "bits_per_utf8_byte": bits_per_token / avg_bytes_per_token,
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "bits_per_byte.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    return metrics
 
 
 def parse_results(output_dir: Path) -> dict[str, Any]:
@@ -154,17 +218,31 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run Portuguese evaluation tasks")
     parser.add_argument("--model-path", help="Path to model checkpoint")
     parser.add_argument("--output-dir", default="results/portuguese", help="Output directory")
-    parser.add_argument("--tasks", help="Comma-separated task names (default: all Portuguese tasks)")
+    parser.add_argument(
+        "--tasks", help="Comma-separated task names (default: all Portuguese tasks)"
+    )
     parser.add_argument("--groups", help="Comma-separated task groups (default: all)")
     parser.add_argument("--device", default="cuda", help="Device (cuda/cpu)")
     parser.add_argument("--batch-size", default="auto", help="Batch size")
     parser.add_argument("--limit", type=int, help="Limit examples per task")
     parser.add_argument("--num-fewshot", type=int, help="Number of few-shot examples")
-    parser.add_argument("--include-path", help="Additional task include path (e.g., for eduagarcia fork)")
+    parser.add_argument(
+        "--include-path", help="Additional task include path (e.g., for eduagarcia fork)"
+    )
     parser.add_argument("--model-args", help="Additional model args as JSON")
     parser.add_argument("--list-tasks", action="store_true", help="List available tasks and exit")
-    parser.add_argument("--perplexity-only", action="store_true", help="Run only perplexity evaluation")
-    parser.add_argument("--compute-bits-per-byte", action="store_true", help="Compute bits-per-UTF-8-byte metric")
+    parser.add_argument(
+        "--perplexity-only", action="store_true", help="Run only perplexity evaluation"
+    )
+    parser.add_argument(
+        "--compute-bits-per-byte", action="store_true", help="Compute bits-per-UTF-8-byte metric"
+    )
+    parser.add_argument(
+        "--tokenizer-path", help="Path to tokenizer.json (required for --compute-bits-per-byte)"
+    )
+    parser.add_argument(
+        "--bpb-corpus", help="Local corpus (file or dir of .txt) for bits-per-byte normalization"
+    )
 
     args = parser.parse_args()
 
@@ -210,7 +288,22 @@ def main() -> int:
         model_args=model_args,
     )
 
-    _ = run_evaluation(cmd)
+    result = run_evaluation(cmd)
+
+    if args.compute_bits_per_byte:
+        if not args.bpb_corpus:
+            parser.error("--compute-bits-per-byte requires --bpb-corpus")
+        metrics = compute_bits_per_utf8_byte(
+            model_path=args.model_path,
+            data_path=args.bpb_corpus,
+            output_dir=output_dir,
+            device=args.device,
+            batch_size=args.batch_size,
+            tokenizer_path=args.tokenizer_path,
+        )
+        print("\n=== Bits-per-UTF-8-byte ===")
+        for key, value in metrics.items():
+            print(f"  {key}: {value:.6f}")
 
     if result.returncode != 0:
         print(f"Evaluation failed with return code {result.returncode}")

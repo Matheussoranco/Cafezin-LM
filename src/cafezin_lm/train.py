@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import cast
 
 import torch
 import torch.nn as nn
@@ -86,6 +89,19 @@ def _set_seed(seed: int) -> None:
 
 def _get_dtype(name: str) -> torch.dtype:
     return {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[name]
+
+
+def autocast_context(device: str, dtype: torch.dtype):
+    """Mixed-precision compute context for FP32 master weights.
+
+    Training keeps parameters in FP32 and runs the forward pass under
+    autocast, so AdamW updates land in FP32 (pure BF16 training underflows
+    at low learning rates). dtype == float32 disables autocast entirely.
+    """
+    if dtype == torch.float32:
+        return contextlib.nullcontext()
+    device_type = "cuda" if str(device).startswith("cuda") else "cpu"
+    return torch.amp.autocast(device_type=device_type, dtype=dtype)
 
 
 def build_optimizer(model: nn.Module, cfg: TrainConfig) -> torch.optim.AdamW:
@@ -203,13 +219,86 @@ def evaluate(
 ) -> float:
     model.eval()
     total_loss = 0.0
-    with torch.no_grad():
+    compute_dtype = _get_dtype(cfg.dtype)
+    with torch.no_grad(), autocast_context(device, compute_dtype):
         for _ in range(cfg.eval_batches):
             x, y = val_data.get_batch(cfg.batch_size, cfg.seq_len, device)
             _, loss = model(x, targets=y, mtp_weight=cfg.mtp_weight)
             total_loss += loss.item()
     model.train()
     return total_loss / cfg.eval_batches
+
+
+def train_loop(
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    scheduler: torch.optim.lr_scheduler.LambdaLR,
+    train_data: TokenDataset,
+    val_data: TokenDataset | None,
+    cfg: TrainConfig,
+    model_cfg: ModelConfig,
+    state: TrainingState,
+    device: str,
+    on_step: Callable[[int, float, float, float], None] | None = None,
+) -> None:
+    """Shared optimization loop for pretraining and continued pretraining.
+
+    Parameters stay FP32 (master weights); the forward runs under autocast at
+    ``cfg.dtype``. ``on_step(step, step_seconds, tokens_per_step, loss_value)``
+    is invoked after every optimizer step for custom logging.
+    """
+    compute_dtype = _get_dtype(cfg.dtype)
+    micro_batch = cfg.batch_size
+    grad_accum = cfg.grad_accum
+    seq_len = min(cfg.seq_len, len(train_data) - 1)
+    tokens_per_step = micro_batch * seq_len * grad_accum
+
+    while state.step < cfg.steps:
+        t0 = time.perf_counter()
+        optimizer.zero_grad(set_to_none=True)
+
+        for _ in range(grad_accum):
+            x, y = train_data.get_batch(micro_batch, seq_len, device)
+            with autocast_context(device, compute_dtype):
+                _, loss = model(
+                    x,
+                    targets=y,
+                    mtp_weight=cfg.mtp_weight,
+                    delta_rule=chunk_gated_delta_rule,
+                )
+            loss = loss / grad_accum
+            loss.backward()
+
+        if cfg.grad_clip:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+
+        optimizer.step()
+        scheduler.step()
+
+        state.step += 1
+        state.tokens_seen += tokens_per_step
+
+        loss_value = loss.item() * grad_accum
+        if on_step is not None:
+            on_step(state.step, time.perf_counter() - t0, tokens_per_step, loss_value)
+        elif cfg.log_every > 0 and state.step % cfg.log_every == 0:
+            lr = scheduler.get_last_lr()[0]
+            dt = time.perf_counter() - t0
+            tps = tokens_per_step / dt
+            print(
+                f"step {state.step:9d} | loss {loss_value:.4f} | "
+                f"lr {lr:.2e} | {tps:,.0f} tok/s | "
+                f"{state.tokens_seen / 1e9:.3f}B tokens"
+            )
+
+        if val_data is not None and cfg.eval_every > 0 and state.step % cfg.eval_every == 0:
+            val_loss = evaluate(model, val_data, cfg, model_cfg, device)
+            print(f"  val loss {val_loss:.4f} (best {state.best_val_loss:.4f})")
+            if val_loss < state.best_val_loss:
+                state.best_val_loss = val_loss
+
+        if cfg.save_every > 0 and state.step < cfg.steps and state.step % cfg.save_every == 0:
+            save_checkpoint(model, optimizer, scheduler, state, cfg, model_cfg)
 
 
 def train(
@@ -242,8 +331,8 @@ def train(
             raise ValueError("eval_batches must be positive when validation is enabled")
         val_data = TokenDataset(Path(train_cfg.data_dir) / "val.bin", dtype=meta["dtype"])
 
-    torch_dtype = _get_dtype(train_cfg.dtype)
-    model = build_model(model_cfg, seed=train_cfg.torch_seed).to(device=device, dtype=torch_dtype)
+    # FP32 master weights; train_cfg.dtype selects the autocast compute dtype.
+    model = build_model(model_cfg, seed=train_cfg.torch_seed).to(device=device)
 
     if train_cfg.gradient_checkpointing:
         model.set_gradient_checkpointing(True)
@@ -266,10 +355,10 @@ def train(
         ):
             return Path(train_cfg.resume)
 
-    train_model = model
+    train_model: nn.Module = model
     if train_cfg.compile_model:
         print("compiling model...")
-        train_model = torch.compile(model, mode="reduce-overhead", fullgraph=False)
+        train_model = cast(nn.Module, torch.compile(model, mode="reduce-overhead", fullgraph=False))
 
     print(
         f"model params: {model.num_params():,} | "
@@ -282,57 +371,17 @@ def train(
         f"start step: {state.step}"
     )
 
-    micro_batch = train_cfg.batch_size
-    grad_accum = train_cfg.grad_accum
-    seq_len = min(train_cfg.seq_len, len(train_data) - 1)
-    tokens_per_step = micro_batch * seq_len * grad_accum
-
-    while state.step < train_cfg.steps:
-        t0 = time.perf_counter()
-        optimizer.zero_grad(set_to_none=True)
-
-        for _ in range(grad_accum):
-            x, y = train_data.get_batch(micro_batch, seq_len, device)
-            _, loss = train_model(
-                x,
-                targets=y,
-                mtp_weight=train_cfg.mtp_weight,
-                delta_rule=chunk_gated_delta_rule,
-            )
-            loss = loss / grad_accum
-            loss.backward()
-
-        if train_cfg.grad_clip:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), train_cfg.grad_clip)
-
-        optimizer.step()
-        scheduler.step()
-
-        state.step += 1
-        state.tokens_seen += tokens_per_step
-
-        if train_cfg.log_every > 0 and state.step % train_cfg.log_every == 0:
-            lr = scheduler.get_last_lr()[0]
-            dt = time.perf_counter() - t0
-            tps = tokens_per_step / dt
-            print(
-                f"step {state.step:9d} | loss {loss.item() * grad_accum:.4f} | "
-                f"lr {lr:.2e} | {tps:,.0f} tok/s | "
-                f"{state.tokens_seen / 1e9:.3f}B tokens"
-            )
-
-        if val_data is not None and state.step % train_cfg.eval_every == 0:
-            val_loss = evaluate(model, val_data, train_cfg, model_cfg, device)
-            print(f"  val loss {val_loss:.4f} (best {state.best_val_loss:.4f})")
-            if val_loss < state.best_val_loss:
-                state.best_val_loss = val_loss
-
-        if (
-            train_cfg.save_every > 0
-            and state.step < train_cfg.steps
-            and state.step % train_cfg.save_every == 0
-        ):
-            save_checkpoint(model, optimizer, scheduler, state, train_cfg, model_cfg)
+    train_loop(
+        train_model,
+        optimizer,
+        scheduler,
+        train_data,
+        val_data,
+        train_cfg,
+        model_cfg,
+        state,
+        device,
+    )
 
     save_checkpoint(model, optimizer, scheduler, state, train_cfg, model_cfg)
     return Path(train_cfg.out_dir) / f"step-{state.step:09d}"

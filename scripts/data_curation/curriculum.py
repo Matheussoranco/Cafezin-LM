@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -8,7 +7,6 @@ from typing import Literal
 
 
 class CurriculumStage(StrEnum):
-
     INITIAL = "initial"
     TRANSITION = "transition"
     FINAL = "final"
@@ -16,7 +14,6 @@ class CurriculumStage(StrEnum):
 
 @dataclass(frozen=True)
 class CurriculumSchedule:
-
     initial_pt_ratio: float = 0.5
     final_pt_ratio: float = 0.9
     transition_tokens: int = 100_000_000_000
@@ -37,7 +34,10 @@ class CurriculumSchedule:
     @property
     def stage_boundaries(self) -> dict[CurriculumStage, tuple[int, int]]:
         return {
-            CurriculumStage.INITIAL: (0, self.transition_tokens // 3 if self.transition_tokens > 0 else 0),
+            CurriculumStage.INITIAL: (
+                0,
+                self.transition_tokens // 3 if self.transition_tokens > 0 else 0,
+            ),
             CurriculumStage.TRANSITION: (
                 self.transition_tokens // 3 if self.transition_tokens > 0 else 0,
                 self.transition_tokens,
@@ -96,7 +96,6 @@ def compute_curriculum_mix(
     if target_pt_ratio >= 1:
         return min(pt_tokens, pt_tokens + multilingual_tokens), 0
 
-
     max_pt = pt_tokens
     needed_multi = int(max_pt * (1 - target_pt_ratio) / target_pt_ratio)
 
@@ -133,7 +132,9 @@ def apply_curriculum(
     multi_tokens_used = 0
 
     pt_sorted = sorted(zip(pt_documents, pt_token_counts, strict=False), key=lambda x: -x[1])
-    multi_sorted = sorted(zip(multilingual_documents, multi_token_counts, strict=False), key=lambda x: -x[1])
+    multi_sorted = sorted(
+        zip(multilingual_documents, multi_token_counts, strict=False), key=lambda x: -x[1]
+    )
 
     for doc, count in pt_sorted:
         if pt_tokens_used + count <= target_pt_tokens:

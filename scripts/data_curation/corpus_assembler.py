@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +20,6 @@ def _utcnow_iso() -> str:
 
 @dataclass(frozen=True)
 class CorpusSource:
-
     name: str
     """Human-readable name (e.g., 'mc4-pt', 'oscar-pt', 'br-common-crawl', 'pt-wikipedia')."""
 
@@ -52,7 +50,10 @@ class CorpusSource:
     """Maximum documents to load (for testing/fixtures)."""
 
     trust_remote_code: bool = False
-    """Whether to trust remote code when loading."""
+    """Deprecated and ignored: dataset loading never passes trust_remote_code.
+
+    Kept only so provenance records written by older versions still load.
+    """
 
     def provenance_dict(self) -> dict:
         return {
@@ -71,7 +72,6 @@ class CorpusSource:
 
 @dataclass
 class CorpusProvenance:
-
     corpus_name: str
     created_at: str = field(default_factory=_utcnow_iso)
     sources: list[CorpusSource] = field(default_factory=list)
@@ -89,16 +89,20 @@ class CorpusProvenance:
     def add_source(self, source: CorpusSource) -> None:
         self.sources.append(source)
 
-    def add_filtering_step(self, step_name: str, docs_before: int, docs_after: int, params: dict | None = None) -> None:
-        self.filtering_steps.append({
-            "step": step_name,
-            "docs_before": docs_before,
-            "docs_after": docs_after,
-            "docs_removed": docs_before - docs_after,
-            "removal_rate": (docs_before - docs_after) / max(1, docs_before),
-            "params": params or {},
-            "timestamp": _utcnow_iso(),
-        })
+    def add_filtering_step(
+        self, step_name: str, docs_before: int, docs_after: int, params: dict | None = None
+    ) -> None:
+        self.filtering_steps.append(
+            {
+                "step": step_name,
+                "docs_before": docs_before,
+                "docs_after": docs_after,
+                "docs_removed": docs_before - docs_after,
+                "removal_rate": (docs_before - docs_after) / max(1, docs_before),
+                "params": params or {},
+                "timestamp": _utcnow_iso(),
+            }
+        )
 
     def add_note(self, note: str) -> None:
         self.notes.append(f"[{_utcnow_iso()}] {note}")
@@ -121,7 +125,9 @@ class CorpusProvenance:
         }
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+        Path(path).write_text(
+            json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8"
+        )
 
     @classmethod
     def load(cls, path: str | Path) -> CorpusProvenance:
@@ -142,18 +148,29 @@ class CorpusProvenance:
         return prov
 
 
+# Revisions pinned to dataset commit SHAs (queried from the Hugging Face API on
+# 2026-12-18) so corpus assembly is reproducible. Do not use branch names here.
+MC4_REVISION = "581c47a3fea21f0f65f10f616396305702c5de4f"  # legacy-datasets/mc4
+OSCAR_REVISION = "c2930464071faebadfb5491e2b4f99666da7a1e6"  # oscar-corpus/OSCAR-2301
+WIKIPEDIA_REVISION = "b04c8d1ceb2f5cd4588862100d08de323dccfbaa"  # wikimedia/wikipedia
+
+# The former "br-common-crawl" source (common-crawl/common-crawl) was removed:
+# the dataset no longer exists on the Hub (API returns 401 as of 2026-12-18),
+# so it cannot be revision-pinned. Re-add a maintained Common Crawl mirror
+# with a pinned revision if BR web data is needed again.
+
+
 def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource]:
     return [
         CorpusSource(
             name="mc4-pt",
-            hf_dataset_id="mc4",
+            hf_dataset_id="legacy-datasets/mc4",
             hf_config="pt",
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",
+            revision=MC4_REVISION,
             max_docs=max_docs,
-            trust_remote_code=True,
         ),
         CorpusSource(
             name="oscar-pt",
@@ -162,25 +179,8 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",
+            revision=OSCAR_REVISION,
             max_docs=max_docs,
-            trust_remote_code=True,
-        ),
-        CorpusSource(
-            name="br-common-crawl",
-            hf_dataset_id="common-crawl/common-crawl",
-            hf_config="pt-BR",
-            hf_split="train",
-            text_field="text",
-            language_filter="pt",
-            revision="main",
-            br_pt_criteria={
-                "country_code": "BR",
-                "language_score_threshold": 0.9,
-                "content_type": "text/html",
-            },
-            max_docs=max_docs,
-            trust_remote_code=True,
         ),
         CorpusSource(
             name="pt-wikipedia",
@@ -189,13 +189,12 @@ def default_portuguese_sources(max_docs: int | None = None) -> list[CorpusSource
             hf_split="train",
             text_field="text",
             language_filter="pt",
-            revision="main",
+            revision=WIKIPEDIA_REVISION,
             br_pt_criteria={
                 "language": "pt",
                 "include_br_variant": True,
             },
             max_docs=max_docs,
-            trust_remote_code=True,
         ),
     ]
 
@@ -204,14 +203,13 @@ def multilingual_sources(max_docs: int | None = None) -> list[CorpusSource]:
     return [
         CorpusSource(
             name="mc4-multilingual",
-            hf_dataset_id="mc4",
+            hf_dataset_id="legacy-datasets/mc4",
             hf_config=None,
             hf_split="train",
             text_field="text",
             language_filter=None,
-            revision="main",
+            revision=MC4_REVISION,
             max_docs=max_docs,
-            trust_remote_code=True,
         ),
         CorpusSource(
             name="oscar-multilingual",
@@ -220,9 +218,8 @@ def multilingual_sources(max_docs: int | None = None) -> list[CorpusSource]:
             hf_split="train",
             text_field="text",
             language_filter=None,
-            revision="main",
+            revision=OSCAR_REVISION,
             max_docs=max_docs,
-            trust_remote_code=True,
         ),
     ]
 
@@ -247,8 +244,15 @@ def assemble_portuguese_corpus(
         total_docs = 0
         for source in sources:
             logger.info(f"Loading source: {source.name} ({source.hf_dataset_id})")
+            if not source.revision or source.revision in ("main", "master"):
+                provenance.add_note(
+                    f"Source {source.name} is not revision-pinned (revision="
+                    f"{source.revision!r}); reproducibility is not guaranteed"
+                )
 
             try:
+                # trust_remote_code is deliberately not passed: these are plain
+                # text datasets, and remote code execution has no place here.
                 if source.hf_config:
                     ds = load_dataset(
                         source.hf_dataset_id,
@@ -256,7 +260,6 @@ def assemble_portuguese_corpus(
                         split=source.hf_split,
                         streaming=streaming,
                         revision=source.revision,
-                        trust_remote_code=source.trust_remote_code,
                     )
                 else:
                     ds = load_dataset(
@@ -264,7 +267,6 @@ def assemble_portuguese_corpus(
                         split=source.hf_split,
                         streaming=streaming,
                         revision=source.revision,
-                        trust_remote_code=source.trust_remote_code,
                     )
 
                 count = 0
@@ -281,7 +283,9 @@ def assemble_portuguese_corpus(
                         if lang and lang != source.language_filter:
                             continue
 
-                    if source.br_pt_criteria and not _matches_br_pt_criteria(row, source.br_pt_criteria):
+                    if source.br_pt_criteria and not _matches_br_pt_criteria(
+                        row, source.br_pt_criteria
+                    ):
                         continue
 
                     yield text
@@ -301,7 +305,10 @@ def assemble_portuguese_corpus(
 
 
 def _matches_br_pt_criteria(row: dict, criteria: dict) -> bool:
-    if "country_code" in criteria and row.get("country_code", "").upper() != criteria["country_code"].upper():
+    if (
+        "country_code" in criteria
+        and row.get("country_code", "").upper() != criteria["country_code"].upper()
+    ):
         return False
 
     if "language_score_threshold" in criteria:
@@ -327,9 +334,7 @@ def filter_and_deduplicate(
     dedup_method: Literal["exact", "minhash"] = "exact",
 ) -> tuple[list[str], CorpusProvenance]:
     docs = list(documents)
-    provenance.add_filtering_step(
-        "initial_load", 0, len(docs), {"total_loaded": len(docs)}
-    )
+    provenance.add_filtering_step("initial_load", 0, len(docs), {"total_loaded": len(docs)})
 
     before = len(docs)
     docs = [d for d in docs if min_doc_chars <= len(d) <= max_doc_chars]
@@ -359,9 +364,7 @@ def filter_and_deduplicate(
                     unique_docs.append(doc)
             docs = unique_docs
 
-        provenance.add_filtering_step(
-            "deduplication", before, len(docs), {"method": dedup_method}
-        )
+        provenance.add_filtering_step("deduplication", before, len(docs), {"method": dedup_method})
         provenance.deduplication_method = dedup_method
 
     provenance.total_docs_after_filter = len(docs)
@@ -388,8 +391,14 @@ def split_train_eval(
         eval_docs = []
     else:
         stride = max(2, round(1.0 / min(eval_fraction, 0.5)))
-        eval_docs = [shuffled[i] for i in range(len(shuffled)) if i == 0 or i % stride == stride - 1]
-        train_docs = [d for i, d in enumerate(shuffled) if i not in [0] + [j for j in range(stride - 1, len(shuffled), stride)]]
+        eval_docs = [
+            shuffled[i] for i in range(len(shuffled)) if i == 0 or i % stride == stride - 1
+        ]
+        train_docs = [
+            d
+            for i, d in enumerate(shuffled)
+            if i not in [0] + [j for j in range(stride - 1, len(shuffled), stride)]
+        ]
 
     provenance.eval_split_config = {
         "eval_fraction": eval_fraction,
@@ -398,6 +407,9 @@ def split_train_eval(
         "train_docs": len(train_docs),
         "eval_docs": len(eval_docs),
     }
-    provenance.add_note(f"Train/eval split: {len(train_docs)} train, {len(eval_docs)} eval (fraction={eval_fraction}, seed={seed})")
+    provenance.add_note(
+        f"Train/eval split: {len(train_docs)} train, {len(eval_docs)} eval "
+        f"(fraction={eval_fraction}, seed={seed})"
+    )
 
     return train_docs, eval_docs, provenance

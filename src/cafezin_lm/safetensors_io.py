@@ -48,7 +48,14 @@ def _tensor_bytes(tensor: torch.Tensor) -> memoryview:
     tensor = tensor.contiguous()
     if tensor.dtype == torch.bfloat16:
         tensor = tensor.view(torch.int16)
-    return memoryview(tensor.reshape(-1).numpy()).cast("B")
+    flat = tensor.reshape(-1)
+    try:
+        return memoryview(flat.numpy()).cast("B")
+    except RuntimeError:
+        # numpy is an optional extra; reinterpret the raw bytes instead.
+        # Slow fallback — correctness over speed on this rare path.
+        raw = flat.view(torch.uint8)
+        return memoryview(bytes(raw.tolist())).cast("B")
 
 
 def build_header(tensors: dict[str, tuple[torch.Tensor, str]]) -> tuple[bytes, int]:

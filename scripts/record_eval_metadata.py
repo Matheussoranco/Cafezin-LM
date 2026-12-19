@@ -15,12 +15,10 @@ from typing import Any
 def get_git_info() -> dict[str, str]:
     try:
         commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True, text=True, check=True
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
         ).stdout.strip()
         branch = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True, check=True
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=True
         ).stdout.strip()
         return {"commit": commit, "branch": branch}
     except Exception:
@@ -32,8 +30,7 @@ def get_package_versions(packages: list[str]) -> dict[str, str]:
     for pkg in packages:
         try:
             result = subprocess.run(
-                ["pip", "show", pkg],
-                capture_output=True, text=True, check=True
+                ["pip", "show", pkg], capture_output=True, text=True, check=True
             )
             for line in result.stdout.split("\n"):
                 if line.startswith("Version:"):
@@ -66,7 +63,9 @@ def get_task_metadata(task_names: list[str], include_path: str | None = None) ->
     return metadata
 
 
-def get_contamination_info(task_names: list[str], include_path: str | None = None) -> dict[str, Any]:
+def get_contamination_info(
+    task_names: list[str], include_path: str | None = None
+) -> dict[str, Any]:
     contamination = {}
 
     for task in task_names:
@@ -120,15 +119,17 @@ def main() -> int:
             "python_version": platform.python_version(),
         },
         "git": get_git_info(),
-        "packages": get_package_versions([
-            "lm-eval",
-            "transformers",
-            "torch",
-            "accelerate",
-            "datasets",
-            "tokenizers",
-            "evaluate",
-        ]),
+        "packages": get_package_versions(
+            [
+                "lm-eval",
+                "transformers",
+                "torch",
+                "accelerate",
+                "datasets",
+                "tokenizers",
+                "evaluate",
+            ]
+        ),
         "tasks": {},
     }
 

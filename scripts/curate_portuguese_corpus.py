@@ -39,39 +39,30 @@ def create_fixture_corpus() -> tuple[list[str], list[str]]:
         "O café é uma bebida muito popular no Brasil. Os brasileiros consomem café "
         "diariamente, seja no café da manhã ou depois do almoço. Existem muitos tipos "
         "de café, como o café coado, o espresso e o café com leite.",
-
         "São Paulo é a maior cidade do Brasil e da América do Sul. A cidade é conhecida "
         "pela sua diversidade cultural, gastronomia rica e vida noturna agitada. "
         "Milhões de pessoas visitam São Paulo todos os anos.",
-
         "A língua portuguesa é falada por mais de 250 milhões de pessoas no mundo. "
         "O Brasil é o maior país lusófono, com mais de 200 milhões de falantes. "
         "O português do Brasil tem características únicas de pronúncia e vocabulário.",
-
         "O Carnaval do Rio de Janeiro é uma das festas mais famosas do mundo. "
         "Durante quatro dias, as ruas se enchem de blocos, desfiles e muita música. "
         "Turistas de todo o planeta vêm assistir aos desfiles das escolas de samba.",
-
         "A Amazônia brasileira é a maior floresta tropical do planeta. Ela abriga "
         "uma biodiversidade incrível, com milhões de espécies de plantas e animais. "
         "A preservação da Amazônia é essencial para o equilíbrio climático global.",
-
         "O futebol é a maior paixão nacional no Brasil. A seleção brasileira já ganhou "
         "a Copa do Mundo cinco vezes. Pelé, Ronaldo e Neymar são alguns dos maiores "
         "jogadores da história do futebol brasileiro.",
-
         "A culinária brasileira é muito diversa, refletindo a mistura de culturas "
         "indígena, africana e europeia. Pratos como feijoada, acarajé, moqueca e "
         "pão de queijo são conhecidos internacionalmente.",
-
         "O português do Brasil difere do português de Portugal em vários aspectos: "
         "pronúncia, vocabulário, gramática e até ortografia. Apesar das diferenças, "
         "falantes das duas variantes se entendem perfeitamente.",
-
         "A música brasileira é rica e variada: samba, bossa nova, MPB, forró, "
         "funk carioca, sertanejo e muitos outros gêneros. Artistas como Tom Jobim, "
         "Chico Buarque e Gilberto Gil são ícones da música popular brasileira.",
-
         "O Brasil tem um litoral de mais de 7.000 quilômetros, com praias famosas "
         "como Copacabana, Ipanema, Jericoacoara e Fernando de Noronha. O turismo "
         "de praia é uma das principais atividades econômicas do país.",
@@ -81,35 +72,26 @@ def create_fixture_corpus() -> tuple[list[str], list[str]]:
         "The quick brown fox jumps over the lazy dog. This pangram contains every "
         "letter of the English alphabet. It is often used for font testing and "
         "keyboard practice.",
-
         "Machine learning is a subset of artificial intelligence that enables "
         "systems to learn from data without explicit programming. Deep learning "
         "uses neural networks with multiple layers to model complex patterns.",
-
         "Le français est une langue romane parlée par des millions de personnes "
         "dans le monde. C'est la langue officielle de la France, du Canada, de la "
         "Belgique, de la Suisse et de nombreux pays africains.",
-
         "El español es la segunda lengua más hablada del mundo por número de "
         "hablantes nativos. Se habla en España, México, Argentina, Colombia y "
         "muchos otros países de América Latina.",
-
         "Deutsch ist eine germanische Sprache, die hauptsächlich in Deutschland, "
         "Österreich und der Schweiz gesprochen wird. Sie hat vier Fälle: Nominativ, "
         "Genitiv, Dativ und Akkusativ.",
-
         "中文是世界上使用人数最多的语言之一。汉字是表意文字，每个汉字代表一个"
         "音节和意义。普通话是中国的官方语言。",
-
         "日本語は日本で話される言語です。ひらがな、カタカナ、漢字の3種類の文字"
         "を使います。日本語の文法は主語・目的語・動詞の順序が特徴的です。",
-
         "한국어는 한반도에서 사용되는 언어입니다. 한글은 세종대왕이 창제한 과학적인"
         "문자 체계입니다. 한국어는 교착어적 특성을 가지고 있습니다.",
-
         "Русский язык — это восточнославянский язык, официальный в России, "
         "Беларуси, Казахстане и Киргизии. Использует кириллицу.",
-
         "العربية هي لغة سامية يتحدث بها مئات الملايين من الناس في العالم العربي "
         "والإسلامي. تكتب من اليمين إلى اليسار بخط عربي جميل.",
     ]
@@ -263,7 +245,9 @@ def main() -> int:
 
     logger.info(f"Splitting train/eval (eval_fraction={args.eval_fraction})...")
     pt_train, pt_eval, provenance = split_train_eval(pt_docs, provenance, args.eval_fraction)
-    multi_train, multi_eval, provenance = split_train_eval(multi_docs, provenance, args.eval_fraction)
+    multi_train, multi_eval, provenance = split_train_eval(
+        multi_docs, provenance, args.eval_fraction
+    )
 
     logger.info(f"PT train: {len(pt_train)}, PT eval: {len(pt_eval)}")
     logger.info(f"Multi train: {len(multi_train)}, Multi eval: {len(multi_eval)}")
@@ -299,8 +283,7 @@ def main() -> int:
     if not args.dry_run:
         logger.info(f"Preparing curriculum data package in {output_dir}...")
         result = prepare_curriculum_data(
-            pt_train, pt_eval, multi_train, multi_eval,
-            extended_tokenizer, schedule, output_dir
+            pt_train, pt_eval, multi_train, multi_eval, extended_tokenizer, schedule, output_dir
         )
         logger.info("Curriculum data package created:")
         for k, v in result.items():

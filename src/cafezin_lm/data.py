@@ -41,14 +41,21 @@ def _format_chat(messages: list[dict[str, str]]) -> str:
     return "\n".join(parts)
 
 
-def iter_texts(
+def _iter_labeled_texts(
     inputs: list[str] | None = None,
     hf_dataset: str | None = None,
     hf_split: str = "train",
     text_field: str = "text",
     chat_jsonl: str | None = None,
     max_docs: int | None = None,
-) -> Iterator[str]:
+) -> Iterator[tuple[str, str]]:
+    """Yield (source_key, text) pairs.
+
+    The source key identifies the original document: all paragraphs of one
+    input file share a key, so train/val splitting can keep every paragraph of
+    a document on the same side instead of leaking paragraphs of the same
+    document across the split.
+    """
     count = 0
 
     def _limit_reached() -> bool:
@@ -56,7 +63,7 @@ def iter_texts(
 
     if chat_jsonl:
         with Path(chat_jsonl).open(encoding="utf-8") as fh:
-            for line in fh:
+            for line_no, line in enumerate(fh):
                 if _limit_reached():
                     return
                 line = line.strip()
@@ -64,7 +71,7 @@ def iter_texts(
                     continue
                 record = json.loads(line)
                 messages = record.get("messages", record) if isinstance(record, dict) else record
-                yield _format_chat(messages)
+                yield f"{chat_jsonl}#{line_no}", _format_chat(messages)
                 count += 1
         return
 
@@ -79,7 +86,7 @@ def iter_texts(
                 for doc in text.split("\n\n"):
                     doc = doc.strip()
                     if doc:
-                        yield doc
+                        yield str(f), doc
                         count += 1
                         if _limit_reached():
                             return
@@ -93,16 +100,35 @@ def iter_texts(
                 "pip install 'cafezin-lm[data]' to stream HuggingFace datasets"
             ) from e
         ds = load_dataset(hf_dataset, split=hf_split, streaming=True)
-        for row in ds:
+        for row_idx, row in enumerate(ds):
             if _limit_reached():
                 return
             text = row.get(text_field, "")
             if text:
-                yield text
+                yield f"{hf_dataset}#{row_idx}", text
                 count += 1
         return
 
     raise ValueError("provide --input files, --hf-dataset, or --chat-jsonl")
+
+
+def iter_texts(
+    inputs: list[str] | None = None,
+    hf_dataset: str | None = None,
+    hf_split: str = "train",
+    text_field: str = "text",
+    chat_jsonl: str | None = None,
+    max_docs: int | None = None,
+) -> Iterator[str]:
+    for _, text in _iter_labeled_texts(
+        inputs=inputs,
+        hf_dataset=hf_dataset,
+        hf_split=hf_split,
+        text_field=text_field,
+        chat_jsonl=chat_jsonl,
+        max_docs=max_docs,
+    ):
+        yield text
 
 
 def _val_stride(val_fraction: float) -> int:
@@ -140,10 +166,22 @@ def prepare(
         handles["val"] = (out / "val.bin").open("wb")
     counts = {"train": 0, "val": 0}
     docs = 0
+    # The split unit is the source document, not the paragraph: every
+    # paragraph of a file lands on the same side, so paragraphs of one
+    # document never leak across train/val.
+    current_source: str | None = None
+    source_index = -1
+    split = "train"
     try:
-        for text in iter_texts(**source_kwargs):
+        for source_key, text in _iter_labeled_texts(**source_kwargs):
             ids = tokenizer.encode(text, eos=True)
-            split = "val" if stride and (docs == 0 or docs % stride == stride - 1) else "train"
+            if source_key != current_source:
+                current_source = source_key
+                source_index += 1
+                # Hold out whole documents at the stride; corpora with fewer
+                # documents than the stride simply get no validation split
+                # rather than leaking paragraphs of one document across.
+                split = "val" if stride and source_index % stride == stride - 1 else "train"
             buffers[split].extend(ids)
             counts[split] += len(ids)
             docs += 1
@@ -163,8 +201,8 @@ def prepare(
         raise ValueError("the corpus produced no documents")
     if counts["train"] < 2:
         raise ValueError(f"corpus too small: only {counts['train']} training tokens")
-    if stride and counts["val"] < 2:
-        raise ValueError("corpus too small: the validation split is empty")
+    if stride and 0 < counts["val"] < 2:
+        raise ValueError("corpus too small: the validation split is nearly empty")
 
     tokenizer_dest = out / "tokenizer.json"
     tokenizer.save(tokenizer_dest)

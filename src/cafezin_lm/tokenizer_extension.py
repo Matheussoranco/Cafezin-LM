@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,6 +12,60 @@ from .tokenizer import Tokenizer
 
 if TYPE_CHECKING:
     from .config import TextConfig
+
+
+def _byte_decoder_inverse(tokenizer: Tokenizer) -> dict[str, int] | None:
+    """Return the unicode-char -> byte map of a ByteLevel-style tokenizer.
+
+    Tokenizers such as Qwen's encode spaces as "Ġ" and split multi-byte UTF-8
+    characters into raw byte glyphs. The map lives in the tokenizer.json
+    ``model.byte_decoder`` field (byte value -> unicode char). Returning None
+    means the tokenizer has no byte fallback layer, so vocabulary strings are
+    already plain text.
+    """
+    try:
+        data = json.loads(Path(tokenizer.path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    byte_decoder = data.get("model", {}).get("byte_decoder")
+    if not byte_decoder:
+        return None
+    inverse: dict[str, int] = {}
+    for byte_value, char in byte_decoder.items():
+        try:
+            inverse[char] = int(byte_value)
+        except (TypeError, ValueError):
+            continue
+    return inverse or None
+
+
+def decode_candidate_text(tokenizer: Tokenizer, ids: list[int]) -> str | None:
+    """Decode token ids into real text, reversing byte-level markers.
+
+    Raw vocabulary-string concatenation yields strings like "ĠcafÃ©" that the
+    byte-level pre-tokenizer never produces again, so such added tokens would
+    be dead. This decodes through the tokenizer and then applies the inverse
+    byte decoder when one exists. Returns None for empty/whitespace-only or
+    undecodable candidates.
+    """
+    text = tokenizer._tokenizer.decode(ids, skip_special_tokens=True)
+    if not text or not text.strip():
+        return None
+    inverse = _byte_decoder_inverse(tokenizer)
+    if inverse is not None:
+        raw = bytearray()
+        for char in text:
+            if char in inverse:
+                raw.append(inverse[char])
+            else:
+                raw.extend(char.encode("utf-8"))
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        if "\ufffd" in text:
+            return None
+    return text
 
 
 def count_token_frequencies(tokenizer: Tokenizer, texts: list[str]) -> Counter[int]:
@@ -27,8 +83,6 @@ def mine_candidate_tokens(
     max_candidates: int = 1000,
 ) -> list[tuple[str, int]]:
     hf_tok = tokenizer._tokenizer
-    vocab = hf_tok.get_vocab(with_added_tokens=True)
-    id_to_token = {v: k for k, v in vocab.items()}
 
     pair_counts: Counter[tuple[int, int]] = Counter()
     triplet_counts: Counter[tuple[int, int, int]] = Counter()
@@ -42,24 +96,21 @@ def mine_candidate_tokens(
 
     candidates: list[tuple[str, int]] = []
 
+    def _add_candidate(ids: list[int], gain: int) -> None:
+        text = decode_candidate_text(tokenizer, ids)
+        if text is None:
+            return
+        if hf_tok.token_to_id(text) is not None:
+            return
+        candidates.append((text, gain))
+
     for (a, b), freq in pair_counts.items():
         if freq >= min_frequency:
-            token_a = id_to_token.get(a, "")
-            token_b = id_to_token.get(b, "")
-            merged = token_a + token_b
-            if hf_tok.token_to_id(merged) is None:
-                gain = freq * 1
-                candidates.append((merged, gain))
+            _add_candidate([a, b], freq * 1)
 
     for (a, b, c), freq in triplet_counts.items():
         if freq >= min_frequency:
-            token_a = id_to_token.get(a, "")
-            token_b = id_to_token.get(b, "")
-            token_c = id_to_token.get(c, "")
-            merged = token_a + token_b + token_c
-            if hf_tok.token_to_id(merged) is None:
-                gain = freq * 2
-                candidates.append((merged, gain))
+            _add_candidate([a, b, c], freq * 2)
 
     seen = set()
     unique_candidates = []
@@ -109,12 +160,28 @@ def compute_tokenization_gain(
     }
 
 
+def _find_unmatched_tokens(work_hf, new_tokens: list[str]) -> list[str]:
+    """Return added tokens that never fire when encoding their own text.
+
+    Added tokens are matched against raw input, so a well-formed candidate
+    should encode to exactly its new id. Anything else would be a dead token.
+    """
+    unmatched = []
+    for token in new_tokens:
+        tid = work_hf.token_to_id(token)
+        if tid is None:
+            unmatched.append(token)
+            continue
+        if work_hf.encode(token, add_special_tokens=False).ids != [tid]:
+            unmatched.append(token)
+    return unmatched
+
+
 def extend_tokenizer(
     tokenizer: Tokenizer,
     new_tokens: list[str],
     output_path: str | Path,
 ) -> Tokenizer:
-
     hf_tok = tokenizer._tokenizer
     vocab = hf_tok.get_vocab(with_added_tokens=True)
 
@@ -122,13 +189,28 @@ def extend_tokenizer(
         if token in vocab:
             raise ValueError(f"Token {token!r} already exists in vocabulary")
 
-    num_added = hf_tok.add_tokens(new_tokens)
-    if num_added != len(new_tokens):
-        raise RuntimeError(f"Expected to add {len(new_tokens)} tokens, added {num_added}")
+    # add_tokens mutates in place; work on a reloaded copy so the caller's
+    # tokenizer keeps its original vocabulary.
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "source.json"
+        hf_tok.save(str(src))
+        work_hf = type(hf_tok).from_file(str(src))
 
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    hf_tok.save(str(output_path))
+        num_added = work_hf.add_tokens(new_tokens)
+        if num_added != len(new_tokens):
+            raise RuntimeError(f"Expected to add {len(new_tokens)} tokens, added {num_added}")
+
+        unmatched = _find_unmatched_tokens(work_hf, new_tokens)
+        if unmatched:
+            preview = ", ".join(repr(t) for t in unmatched[:5])
+            print(
+                f"warning: {len(unmatched)} added token(s) never match raw input and will be "
+                f"dead tokens (e.g. {preview})"
+            )
+
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        work_hf.save(str(output_path))
 
     return Tokenizer(output_path, eos_token_id=tokenizer.eos_token_id)
 
@@ -157,6 +239,24 @@ def mean_decomposition_init(
     return new_rows
 
 
+def new_token_items(
+    original_tokenizer: Tokenizer,
+    extended_tokenizer: Tokenizer,
+) -> list[tuple[str, int]]:
+    """New (token, id) pairs of the extended tokenizer, sorted by id.
+
+    Embedding rows must be placed at the row index equal to the token id, so
+    the order the caller supplies is irrelevant — and vocabulary dict order is
+    not id order. This derives the canonical placement from the tokenizers.
+    """
+    orig_ids = set(original_tokenizer._tokenizer.get_vocab(with_added_tokens=True).values())
+    ext_vocab = extended_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
+    return sorted(
+        ((tok, tid) for tok, tid in ext_vocab.items() if tid not in orig_ids),
+        key=lambda item: item[1],
+    )
+
+
 def grow_embeddings(
     model: torch.nn.Module,
     original_tokenizer: Tokenizer,
@@ -172,15 +272,28 @@ def grow_embeddings(
         raise TypeError(f"{embedding_attr} is not an nn.Embedding")
 
     old_vocab_size = embed_module.weight.shape[0]
-    new_vocab_size = extended_tokenizer.vocab_size
 
-    if original_tokenizer.vocab_size != old_vocab_size:
+    items = new_token_items(original_tokenizer, extended_tokenizer)
+    if {tok for tok, _ in items} != set(new_tokens):
+        raise ValueError(
+            "new_tokens does not match the token ids the extended tokenizer adds "
+            "over the original tokenizer"
+        )
+
+    if original_tokenizer.vocab_size > old_vocab_size:
         raise ValueError(
             f"Tokenizer vocab size ({original_tokenizer.vocab_size}) "
-            f"does not match model embedding size ({old_vocab_size})"
+            f"exceeds model embedding size ({old_vocab_size})"
         )
-    if new_vocab_size <= old_vocab_size:
-        raise ValueError("Extended tokenizer vocab size must be larger than original")
+
+    # Padded embeddings (e.g. Qwen round-ups) may already hold more rows than
+    # the tokenizer vocabulary; new rows still land at row == token id.
+    new_vocab_size = max(old_vocab_size, extended_tokenizer.vocab_size)
+    if items and items[-1][1] >= new_vocab_size:
+        raise ValueError(
+            f"Extended tokenizer has token id {items[-1][1]} but the embedding "
+            f"matrix only reaches row {new_vocab_size - 1}"
+        )
 
     hidden_size = embed_module.weight.shape[1]
     device = embed_module.weight.device
@@ -193,8 +306,13 @@ def grow_embeddings(
     with torch.no_grad():
         new_weight[:old_vocab_size] = embed_module.weight.data
 
-        new_rows = mean_decomposition_init(embed_module.weight.data, original_tokenizer, new_tokens)
-        new_weight[old_vocab_size:] = new_rows.to(device=device, dtype=dtype)
+        if items:
+            tokens_in_id_order = [tok for tok, _ in items]
+            new_rows = mean_decomposition_init(
+                embed_module.weight.data, original_tokenizer, tokens_in_id_order
+            )
+            for row, (_, tid) in enumerate(items):
+                new_weight[tid] = new_rows[row].to(device=device, dtype=dtype)
 
     embed_module.weight = torch.nn.Parameter(new_weight)
 
@@ -206,7 +324,9 @@ def grow_embeddings(
         new_lm_weight = torch.empty(new_vocab_size, hidden_size, device=device, dtype=dtype)
         with torch.no_grad():
             new_lm_weight[:old_vocab_size] = lm_head.weight.data
-            new_lm_weight[old_vocab_size:] = new_rows.to(device=device, dtype=dtype)
+            if items:
+                for row, (_, tid) in enumerate(items):
+                    new_lm_weight[tid] = new_rows[row].to(device=device, dtype=dtype)
         lm_head.weight = torch.nn.Parameter(new_lm_weight)
         lm_head.out_features = new_vocab_size
 
@@ -317,7 +437,11 @@ def verify_round_trip(
         orig_embed, ext_embed[:orig_vocab_size], atol=tolerance
     )
 
-    new_tokens = [tok for tok, tid in ext_vocab.items() if tid >= orig_vocab_size]
+    new_tokens = [
+        tok
+        for tok, tid in sorted(ext_vocab.items(), key=lambda kv: kv[1])
+        if tid >= orig_vocab_size
+    ]
     expected_new_rows = mean_decomposition_init(orig_embed, original_tokenizer, new_tokens)
     actual_new_rows = ext_embed[orig_vocab_size:]
     results["new_embeddings_match_mean_decomp"] = torch.allclose(

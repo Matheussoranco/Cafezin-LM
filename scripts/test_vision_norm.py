@@ -1,10 +1,17 @@
 #!/usr/bin/env python
+"""Vision-tower parity test: cafezin-lm VisionModel vs the HF reference.
+
+Exit codes:
+  0  parity holds (winner variant matches HF within 1e-3)
+  1  parity fails (best variant still differs by >= 1e-3)
+  2  the HF reference could not be run (environment error); parity unverified
+"""
 
 from __future__ import annotations
 
 import json
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import torch
@@ -63,8 +70,9 @@ def main() -> int:
     print("=" * 60)
 
     import transformers
+
     metadata = {
-        "timestamp": datetime.utcnow().isoformat() + "Z",
+        "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "reference_repo": REFERENCE_REPO,
         "reference_revision": REFERENCE_REVISION,
         "transformers_version": transformers.__version__,
@@ -139,12 +147,16 @@ def main() -> int:
         from transformers import AutoModel
 
         print("\nLoading HF transformers reference model...")
-        hf_model = AutoModel.from_pretrained(
-            REFERENCE_REPO,
-            revision=REFERENCE_REVISION,
-            trust_remote_code=True,
-            torch_dtype=torch.bfloat16,
-        ).to(device).eval()
+        hf_model = (
+            AutoModel.from_pretrained(
+                REFERENCE_REPO,
+                revision=REFERENCE_REVISION,
+                trust_remote_code=True,
+                torch_dtype=torch.bfloat16,
+            )
+            .to(device)
+            .eval()
+        )
 
         hf_visual = hf_model.visual.to(device=device, dtype=torch.bfloat16).eval()
 
@@ -153,7 +165,11 @@ def main() -> int:
 
         with torch.no_grad():
             hf_out_obj = hf_visual(hf_pixel_values, grid_thw=grid_thw)
-            hf_out = hf_out_obj.pooler_output if hasattr(hf_out_obj, 'pooler_output') else hf_out_obj.last_hidden_state
+            hf_out = (
+                hf_out_obj.pooler_output
+                if hasattr(hf_out_obj, "pooler_output")
+                else hf_out_obj.last_hidden_state
+            )
 
         print(f"HF output shape: {hf_out.shape}")
 
@@ -164,7 +180,9 @@ def main() -> int:
         print("\ntransformers not installed, skipping HF reference comparison")
     except Exception as e:
         print(f"\nHF reference comparison failed: {e}")
-        print("Install transformers from git: pip install git+https://github.com/huggingface/transformers.git")
+        print(
+            "Install transformers from git: pip install git+https://github.com/huggingface/transformers.git"
+        )
 
     print("\n" + "=" * 60)
     print("SUMMARY")
@@ -210,13 +228,11 @@ def main() -> int:
         if winner_diff < 1e-3:
             print(">>> PASS: matches HF reference within 1e-3")
             return 0
-        else:
-            print(">>> UNRESOLVED: diff > 1e-3 (ambiguity not resolved to required precision)")
-            return 0
-    else:
-        print("No HF reference available. Manual inspection needed.")
-        print("  Recommend: zero_centered_norm=False (default, matches HF port)")
-        return 0
+        print(">>> UNRESOLVED: diff > 1e-3 (ambiguity not resolved to required precision)")
+        return 1
+    print("No HF reference available — parity is UNVERIFIED, not passing.")
+    print("  Recommend: zero_centered_norm=False (default, matches HF port)")
+    return 2
 
 
 if __name__ == "__main__":

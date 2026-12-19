@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -17,16 +16,12 @@ import torch
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from cafezin_lm.checkpoint import (
-    ASSET_FILES,
     checkpoint_assets,
     import_config,
     load_hf_checkpoint,
-    save_hf_checkpoint,
 )
-from cafezin_lm.config import ModelConfig
 from cafezin_lm.model import build_model
 from cafezin_lm.tokenizer import Tokenizer
-
 
 REQUIRED_FILES = (
     "config.json",
@@ -68,7 +63,7 @@ def validate_checkpoint_dir(checkpoint_dir: Path) -> dict[str, Any]:
 
     assets = checkpoint_assets(checkpoint_dir)
 
-    print(f"✓ Checkpoint validation passed")
+    print("✓ Checkpoint validation passed")
     print(f"  Config: {config_path}")
     print(f"  Shards: {len(shards)}")
     print(f"  Tokenizer vocab size: {tokenizer.vocab_size}")
@@ -135,16 +130,16 @@ def confirm_provenance_and_terms(
     print("=" * 70)
     print()
     print("Parent checkpoint: maritaca-ai/S5-nano @ fe3a3581c33cb22917770ef1987b7c6e30929425")
-    print(f"License: Apache-2.0 (inherited from parent)")
-    print(f"Model ID: cafezin-lm/cafezin-lm-br")
+    print("License: Apache-2.0 (inherited from parent)")
+    print("Model ID: cafezin-lm/cafezin-lm-br")
     print()
     print("This release bundles:")
     print(f"  - {len(checkpoint_info['shards'])} SafeTensors shards")
     print(f"  - Tokenizer (vocab_size={checkpoint_info['tokenizer'].vocab_size})")
-    print(f"  - Model config (config.json)")
-    print(f"  - Generation config (generation_config.json)")
-    print(f"  - Model card (MODEL_CARD.md)")
-    print(f"  - LICENSE and NOTICE files")
+    print("  - Model config (config.json)")
+    print("  - Generation config (generation_config.json)")
+    print("  - Model card (MODEL_CARD.md)")
+    print("  - LICENSE and NOTICE files")
     print()
     print("Required notices included:")
     for notice, content in notices.items():
@@ -189,25 +184,33 @@ def smoke_test_reload(
         print(f"  Tokenizer loaded: vocab_size={tokenizer.vocab_size}")
 
         config = import_config(clean_dir)
-        print(f"  Config loaded: {config.text.vocab_size} vocab, {config.text.num_hidden_layers} layers")
+        print(
+            f"  Config loaded: {config.text.vocab_size} vocab, "
+            f"{config.text.num_hidden_layers} layers"
+        )
 
         with torch.device("meta"):
             model = build_model(config)
-        print(f"  Model built on meta device")
+        print("  Model built on meta device")
 
         load_hf_checkpoint(model, clean_dir, assign=True)
-        print(f"  Weights loaded")
+        print("  Weights loaded")
 
         from cafezin_lm.model import TextRotaryEmbedding, VisionRotaryEmbedding
+
         model.model.language_model.rotary_emb = TextRotaryEmbedding(config.text)
         model.model.visual.rotary_pos_emb = VisionRotaryEmbedding(config.vision)
 
         model = model.to("cpu")
         model.eval()
-        print(f"  Model on CPU, eval mode")
+        print("  Model on CPU, eval mode")
 
         input_ids = torch.tensor([tokenizer.encode(prompt, eos=False)], dtype=torch.long)
-        eos = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else config.text.eos_token_id
+        eos = (
+            tokenizer.eos_token_id
+            if tokenizer.eos_token_id is not None
+            else config.text.eos_token_id
+        )
 
         with torch.no_grad():
             out = model.generate(
@@ -219,7 +222,7 @@ def smoke_test_reload(
             )
 
         generated = tokenizer.decode(out[0].tolist())
-        print(f"  Generation successful!")
+        print("  Generation successful!")
         print(f"  Prompt: {prompt!r}")
         print(f"  Output: {generated!r}")
 
@@ -242,7 +245,9 @@ def upload_to_hf(
     try:
         from huggingface_hub import HfApi, create_repo
     except ImportError as e:
-        raise RuntimeError("huggingface_hub not installed. Install with: pip install huggingface_hub") from e
+        raise RuntimeError(
+            "huggingface_hub not installed. Install with: pip install huggingface_hub"
+        ) from e
 
     api = HfApi(token=token)
 
@@ -278,7 +283,7 @@ def upload_to_hf(
         repo_id=repo_id,
         revision=revision,
         token=token,
-        commit_message=f"Release Cafezin LM BR model",
+        commit_message="Release Cafezin LM BR model",
     )
 
     api.upload_file(
@@ -301,7 +306,7 @@ def upload_to_hf(
         )
 
     revision_hash = commit_info.oid
-    print(f"  ✓ Upload complete!")
+    print("  ✓ Upload complete!")
     print(f"  Revision: {revision_hash}")
     print(f"  URL: https://huggingface.co/{repo_id}/tree/{revision_hash}")
 
@@ -342,7 +347,7 @@ def verify_upload(repo_id: str, revision: str, token: str | None) -> dict[str, A
     if missing:
         print(f"  ⚠ Missing required files in repo: {missing}")
     else:
-        print(f"  ✓ All required files present")
+        print("  ✓ All required files present")
 
     shards = [f for f in files if f.startswith("model-") and f.endswith(".safetensors")]
     print(f"  Safetensors shards: {len(shards)}")
@@ -486,6 +491,7 @@ def main() -> int:
     except Exception as e:
         print(f"\n✗ ERROR: {e}")
         import traceback
+
         traceback.print_exc()
         return 1
 

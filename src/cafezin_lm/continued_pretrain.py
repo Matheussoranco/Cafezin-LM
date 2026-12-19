@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 import tempfile
-import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -20,20 +19,18 @@ from .data import TokenDataset, load_meta
 from .model import (
     CafezinLM,
     build_model,
-    chunk_gated_delta_rule,
 )
 from .tokenizer import Tokenizer
 from .tokenizer_extension import grow_embeddings
 from .train import (
     TrainConfig,
     TrainingState,
-    _get_dtype,
     _set_seed,
     build_optimizer,
     build_scheduler,
-    evaluate,
     load_checkpoint,
     save_checkpoint,
+    train_loop,
 )
 
 if TYPE_CHECKING:
@@ -183,9 +180,15 @@ def load_s5nano_into_base(
         else:
             original_tokenizer = Tokenizer.from_hub()
 
-        orig_vocab = original_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
+        # Set membership, not `tid not in vocab.values()` (an O(V) linear scan
+        # per token — O(V^2) overall, ~6e10 comparisons at 248k tokens).
+        orig_ids = set(original_tokenizer._tokenizer.get_vocab(with_added_tokens=True).values())
         ext_vocab = extended_tokenizer._tokenizer.get_vocab(with_added_tokens=True)
-        new_tokens = [tok for tok, tid in ext_vocab.items() if tid not in orig_vocab.values()]
+        new_tokens = [
+            tok
+            for tok, tid in sorted(ext_vocab.items(), key=lambda kv: kv[1])
+            if tid not in orig_ids
+        ]
 
         if new_tokens:
             print(f"Growing embeddings for {len(new_tokens)} new tokens...")
@@ -253,14 +256,16 @@ def continued_pretrain(
             raise ValueError("eval_batches must be positive when validation is enabled")
         val_data = TokenDataset(Path(cfg.data_dir) / "val.bin", dtype=meta["dtype"])
 
-    torch_dtype = _get_dtype(cfg.dtype)
-    model = model.to(device=device, dtype=torch_dtype)
+    # FP32 master weights: the BF16 source checkpoint is upcast on load and
+    # cfg.dtype only selects the autocast compute dtype inside train_loop.
+    model = model.to(device=device, dtype=torch.float32)
 
     if cfg.gradient_checkpointing:
         model.set_gradient_checkpointing(True)
 
-    optimizer = build_optimizer(model, cfg.to_train_config())
-    scheduler = build_scheduler(optimizer, cfg.to_train_config())
+    train_cfg = cfg.to_train_config()
+    optimizer = build_optimizer(model, train_cfg)
+    scheduler = build_scheduler(optimizer, train_cfg)
 
     state = TrainingState()
 
@@ -272,10 +277,12 @@ def continued_pretrain(
         if state.step > cfg.steps:
             raise ValueError("resume step exceeds the requested total steps")
 
-    train_model = model
+    train_model: torch.nn.Module = model
     if cfg.compile_model:
         print("Compiling model...")
-        train_model = torch.compile(model, mode="reduce-overhead", fullgraph=False)
+        train_model = cast(
+            torch.nn.Module, torch.compile(model, mode="reduce-overhead", fullgraph=False)
+        )
 
     print(
         f"model params: {model.num_params():,} | "
@@ -303,52 +310,24 @@ def continued_pretrain(
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "run_settings.json").write_text(json.dumps(run_settings, indent=2), encoding="utf-8")
 
-    micro_batch = cfg.batch_size
-    grad_accum = cfg.grad_accum
-    seq_len = min(cfg.seq_len, len(train_data) - 1)
-    tokens_per_step = micro_batch * seq_len * grad_accum
-
     peak_memory = 0.0
     total_tokens = 0
     step_times = []
 
-    while state.step < cfg.steps:
-        t0 = time.perf_counter()
-        optimizer.zero_grad(set_to_none=True)
-
-        for _ in range(grad_accum):
-            x, y = train_data.get_batch(micro_batch, seq_len, device)
-            _, loss = train_model(
-                x,
-                targets=y,
-                mtp_weight=cfg.mtp_weight,
-                delta_rule=chunk_gated_delta_rule,
-            )
-            loss = loss / grad_accum
-            loss.backward()
-
-        if cfg.grad_clip:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
-
-        optimizer.step()
-        scheduler.step()
-
-        state.step += 1
-        state.tokens_seen += tokens_per_step
-        total_tokens += tokens_per_step
-
-        dt = time.perf_counter() - t0
+    def on_step(step: int, dt: float, step_tokens: int, loss_value: float) -> None:
+        nonlocal peak_memory, total_tokens
+        total_tokens += step_tokens
         step_times.append(dt)
 
         if device.startswith("cuda"):
             peak_memory = max(peak_memory, torch.cuda.max_memory_allocated() / 1e9)
 
-        if cfg.log_every > 0 and state.step % cfg.log_every == 0:
+        if cfg.log_every > 0 and step % cfg.log_every == 0:
             lr = scheduler.get_last_lr()[0]
-            tps = tokens_per_step / dt
-            avg_tps = tokens_per_step * len(step_times) / sum(step_times) if step_times else tps
+            tps = step_tokens / dt
+            avg_tps = step_tokens * len(step_times) / sum(step_times) if step_times else tps
             print(
-                f"step {state.step:9d} | loss {loss.item() * grad_accum:.4f} | "
+                f"step {step:9d} | loss {loss_value:.4f} | "
                 f"lr {lr:.2e} | {tps:,.0f} tok/s (avg {avg_tps:,.0f}) | "
                 f"{state.tokens_seen / 1e9:.3f}B tokens | "
                 f"peak mem: {peak_memory:.2f} GB"
@@ -356,24 +335,26 @@ def continued_pretrain(
 
             run_settings["peak_memory_gb"] = round(peak_memory, 2)
             run_settings["throughput_tokens_per_sec"] = round(avg_tps, 1)
-            run_settings["current_step"] = state.step
+            run_settings["current_step"] = step
             run_settings["tokens_seen"] = state.tokens_seen
             (out_dir / "run_settings.json").write_text(
                 json.dumps(run_settings, indent=2), encoding="utf-8"
             )
 
-        if val_data is not None and state.step % cfg.eval_every == 0:
-            val_loss = evaluate(model, val_data, cfg.to_train_config(), model_cfg, device)
-            print(f"  val loss {val_loss:.4f} (best {state.best_val_loss:.4f})")
-            if val_loss < state.best_val_loss:
-                state.best_val_loss = val_loss
-
-        if cfg.save_every > 0 and state.step < cfg.steps and state.step % cfg.save_every == 0:
-            save_checkpoint(model, optimizer, scheduler, state, cfg.to_train_config(), model_cfg)
-
-    final_checkpoint = save_checkpoint(
-        model, optimizer, scheduler, state, cfg.to_train_config(), model_cfg
+    train_loop(
+        train_model,
+        optimizer,
+        scheduler,
+        train_data,
+        val_data,
+        train_cfg,
+        model_cfg,
+        state,
+        device,
+        on_step=on_step,
     )
+
+    final_checkpoint = save_checkpoint(model, optimizer, scheduler, state, train_cfg, model_cfg)
     print(f"Training complete. Final checkpoint: {final_checkpoint}")
 
     run_settings["final_checkpoint"] = str(final_checkpoint)
