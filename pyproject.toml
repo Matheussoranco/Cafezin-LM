@@ -5,7 +5,7 @@ description = "Experimental PyTorch implementation of dense multimodal Qwen3.5"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["SOFTWARE-LICENSE", "NOTICE"]
 authors = [{ name = "Matheus Soranzo", email = "matheussoranco@gmail.com" }]
 keywords = ["llm", "transformer", "language-model", "pytorch", "from-scratch", "local-llm"]
 classifiers = [
