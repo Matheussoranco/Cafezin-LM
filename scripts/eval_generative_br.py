@@ -135,7 +135,6 @@ def generate_response(
             logits, _ = model(generated[:, -2048:])
             next_token_logits = logits[0, -1, :]
 
-            # Temperature 0 → greedy argmax
             if generation_config.temperature <= 0:
                 next_token = next_token_logits.argmax(keepdim=True)
             else:
@@ -200,7 +199,6 @@ def generate_response(
 def _call_openai_judge(
     judge_config: dict[str, Any], model_name: str, messages: list[dict[str, str]]
 ) -> str:
-    """Call an OpenAI-compatible chat completions endpoint."""
     api_base = judge_config.get(
         "api_base", os.environ.get("JUDGE_API_BASE", "https://api.openai.com/v1")
     )
@@ -232,7 +230,6 @@ def _call_openai_judge(
 
 
 def _parse_judge_response(content: str, dims: dict[str, Any], judge_model: str) -> JudgeScore:
-    """Parse a JSON blob with scores and justifications per dimension."""
     try:
         data = json.loads(content)
     except json.JSONDecodeError as e:
@@ -256,16 +253,6 @@ def _parse_judge_response(content: str, dims: dict[str, Any], judge_model: str) 
 
     final_score = sum(scores[dim] * dims[dim]["weight"] for dim in scores)
     final_score = round(final_score, 2)
-
-    return JudgeScore(
-        model_name="",
-        prompt_id="",
-        scores=scores,
-        justifications=justifications,
-        final_score=final_score,
-        judge_model=judge_model,
-        judge_timestamp=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    )
 
     return JudgeScore(
         model_name="",

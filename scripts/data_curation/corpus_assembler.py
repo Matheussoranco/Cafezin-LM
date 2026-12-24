@@ -21,33 +21,14 @@ def _utcnow_iso() -> str:
 @dataclass(frozen=True)
 class CorpusSource:
     name: str
-    """Human-readable name (e.g., 'mc4-pt', 'oscar-pt', 'br-common-crawl', 'pt-wikipedia')."""
-
     hf_dataset_id: str
-    """Hugging Face dataset identifier (e.g., 'mc4', 'oscar-corpus/OSCAR-2301')."""
-
     hf_config: str | None = None
-    """Dataset config name (e.g., 'pt' for mc4, 'pt' for OSCAR)."""
-
     hf_split: str = "train"
-    """Dataset split to use."""
-
     text_field: str = "text"
-    """Field containing the text content."""
-
     language_filter: str | None = None
-    """Optional language code to filter (e.g., 'pt' for Portuguese)."""
-
     revision: str | None = None
-    """Dataset revision/commit hash for reproducibility."""
-
     br_pt_criteria: dict | None = None
-    """Criteria for Brazilian Portuguese selection:
-    - For Common Crawl: {'country_code': 'BR', 'language_score_threshold': 0.9}
-    - For Wikipedia: {'language': 'pt', 'variant': 'br'}"""
-
     max_docs: int | None = None
-    """Maximum documents to load (for testing/fixtures)."""
 
     trust_remote_code: bool = False
     """Deprecated and ignored: dataset loading never passes trust_remote_code.

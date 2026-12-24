@@ -128,7 +128,6 @@ def run_evaluation(
 
 
 def extract_perplexity(results: dict[str, Any]) -> float | None:
-    """Find the perplexity metric in lm_eval results, task-agnostically."""
     for task_metrics in results.get("results", {}).values():
         if not isinstance(task_metrics, dict):
             continue
