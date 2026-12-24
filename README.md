@@ -77,7 +77,7 @@ generation remain experimental.
 
 ## Weights and license
 
-Cafezin LM source is licensed under [Apache License 2.0](SOFTWARE-LICENSE). See [NOTICE](NOTICE)
+Cafezin LM source is licensed under [Apache License 2.0](LICENSE.md). See [NOTICE](NOTICE)
 for the project copyright. This repository contains code and tests. Maritaca AI
 publishes the S5-nano checkpoint and tokenizer separately under Apache 2.0.
 [Upstream model card](https://huggingface.co/maritaca-ai/S5-nano)
